@@ -71,6 +71,7 @@ check_stack() {
 }
 
 export_test_stack_env() {
+    export APOLLO_API_PORT="${APOLLO_TEST_API_PORT:-${APOLLO_API_PORT:-27000}}"
     export NEO4J_HTTP_PORT="${APOLLO_TEST_NEO4J_HTTP_PORT:-${NEO4J_HTTP_PORT:-27474}}"
     export NEO4J_BOLT_PORT="${APOLLO_TEST_NEO4J_BOLT_PORT:-${NEO4J_BOLT_PORT:-27687}}"
     export NEO4J_URI="${NEO4J_URI:-bolt://localhost:${NEO4J_BOLT_PORT}}"

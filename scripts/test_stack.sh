@@ -77,6 +77,9 @@ NC='\033[0m' # No Color
 
 # Port configuration as arrays (more portable than associative arrays)
 PORT_LABELS=(
+    "Apollo API"
+    "Sophia API"
+    "Hermes API"
     "Neo4j HTTP"
     "Neo4j Bolt"
     "Milvus gRPC"
@@ -87,6 +90,9 @@ PORT_LABELS=(
 )
 
 PORT_VALUES=(
+    "${APOLLO_TEST_API_PORT:-${APOLLO_API_PORT:-27000}}"
+    "${SOPHIA_PORT:-47000}"
+    "${HERMES_PORT:-17000}"
     "$NEO4J_HTTP_PORT"
     "$NEO4J_BOLT_PORT"
     "$MILVUS_PORT"
@@ -443,6 +449,7 @@ cmd_run() {
     
     # Run integration tests
     log_info "Running integration tests..."
+    export APOLLO_API_PORT="${APOLLO_TEST_API_PORT:-${APOLLO_API_PORT:-27000}}"
     export MILVUS_HOST=localhost
     export MILVUS_METRICS_PORT="$MILVUS_HEALTH_PORT"
     export NEO4J_URI="bolt://localhost:${NEO4J_BOLT_PORT}"

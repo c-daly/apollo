@@ -214,6 +214,7 @@ if [[ "$RUN_INTEGRATION" == "true" ]]; then
     log_header "Step 4: Run Integration Tests"
     
     export RUN_INTEGRATION_TESTS=1
+    export APOLLO_API_PORT="${APOLLO_TEST_API_PORT:-${APOLLO_API_PORT:-27000}}"
     export NEO4J_HTTP_PORT NEO4J_BOLT_PORT
     export MILVUS_HOST=localhost MILVUS_PORT MILVUS_METRICS_PORT
     export NEO4J_URI="bolt://localhost:${APOLLO_TEST_NEO4J_BOLT_PORT:-${NEO4J_BOLT_PORT:-27687}}"

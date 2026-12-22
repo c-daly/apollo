@@ -75,7 +75,7 @@ services:
       context: ..
       dockerfile: Dockerfile
     ports:
-      - "27000:27000"
+      - "${APOLLO_TEST_API_PORT:-${APOLLO_API_PORT:-27000}}:27000"
     environment:
       - APOLLO_PORT=27000
       - SOPHIA_HOST=sophia

@@ -136,6 +136,7 @@ function run_test() {
     echo -e "${BLUE}Running E2E tests...${NC}"
     
     # Run pytest directly on host (aligned with other LOGOS repos)
+    export APOLLO_API_PORT="${APOLLO_TEST_API_PORT:-${APOLLO_API_PORT:-27000}}"
     export NEO4J_URI="bolt://localhost:${NEO4J_BOLT_PORT}"
     export NEO4J_USER="${NEO4J_USER:-neo4j}"
     export NEO4J_PASSWORD="${NEO4J_PASSWORD:-logosdev}"
