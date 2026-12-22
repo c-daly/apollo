@@ -493,7 +493,7 @@ Apollo uses standardized test stacks generated from the shared LOGOS template to
 - MinIO: `27900-27901`
 - Sophia API (overlay): `47000`
 - Sophia Mock (optional): `28080`
-- Credentials: `neo4j/neo4jtest`
+- Credentials: `neo4j/logosdev`
 
 **Regenerating Test Stack:**
 ```bash

@@ -13,10 +13,10 @@ SOPHIA_OVERLAY="${APOLLO_ROOT}/containers/docker-compose.test.apollo.yml"
 COMPOSE_ENV_FILE="${APOLLO_ROOT}/containers/.env.test"
 
 # Port configuration (27xxx prefix for apollo per LOGOS ecosystem standard)
-NEO4J_HTTP_PORT="${NEO4J_HTTP_PORT:-27474}"
-NEO4J_BOLT_PORT="${NEO4J_BOLT_PORT:-27687}"
-MILVUS_PORT="${MILVUS_PORT:-27530}"
-MILVUS_METRICS_PORT="${MILVUS_METRICS_PORT:-27091}"
+NEO4J_HTTP_PORT="${APOLLO_TEST_NEO4J_HTTP_PORT:-${NEO4J_HTTP_PORT:-27474}}"
+NEO4J_BOLT_PORT="${APOLLO_TEST_NEO4J_BOLT_PORT:-${NEO4J_BOLT_PORT:-27687}}"
+MILVUS_PORT="${APOLLO_TEST_MILVUS_PORT:-${MILVUS_PORT:-27530}}"
+MILVUS_METRICS_PORT="${APOLLO_TEST_MILVUS_METRICS_PORT:-${MILVUS_METRICS_PORT:-27091}}"
 
 # Real Sophia uses 4xxxx ports (from sophia repo)
 SOPHIA_PORT="${SOPHIA_PORT:-47000}"
@@ -65,7 +65,7 @@ function start_services() {
     # Wait for Neo4j
     echo -n "Neo4j: "
     for i in {1..30}; do
-        if compose exec -T neo4j cypher-shell -u neo4j -p neo4jtest "RETURN 1" > /dev/null 2>&1; then
+        if compose exec -T neo4j cypher-shell -u neo4j -p "${NEO4J_PASSWORD:-logosdev}" "RETURN 1" > /dev/null 2>&1; then
             echo -e "${GREEN}✓ Ready${NC}"
             break
         fi
@@ -103,7 +103,7 @@ function seed_data() {
     echo -e "${BLUE}Seeding test data...${NC}"
     export NEO4J_URI="bolt://localhost:${NEO4J_BOLT_PORT}"
     export NEO4J_USER=neo4j
-    export NEO4J_PASSWORD=neo4jtest
+    export NEO4J_PASSWORD="${NEO4J_PASSWORD:-logosdev}"
     python "${SCRIPT_DIR}/seed_data.py"
 }
 
@@ -115,7 +115,7 @@ function check_status() {
     echo -e "${BLUE}Health Checks:${NC}"
     
     echo -n "Neo4j (bolt://localhost:${NEO4J_BOLT_PORT}): "
-    if compose exec -T neo4j cypher-shell -u neo4j -p neo4jtest "RETURN 1" > /dev/null 2>&1; then
+    if compose exec -T neo4j cypher-shell -u neo4j -p "${NEO4J_PASSWORD:-logosdev}" "RETURN 1" > /dev/null 2>&1; then
         echo -e "${GREEN}✓ Healthy${NC}"
     else
         echo -e "${RED}✗ Unhealthy${NC}"
@@ -136,6 +136,10 @@ function run_test() {
     echo -e "${BLUE}Running E2E tests...${NC}"
     
     # Run pytest directly on host (aligned with other LOGOS repos)
+    export NEO4J_URI="bolt://localhost:${NEO4J_BOLT_PORT}"
+    export NEO4J_USER="${NEO4J_USER:-neo4j}"
+    export NEO4J_PASSWORD="${NEO4J_PASSWORD:-logosdev}"
+    export MILVUS_HOST=localhost MILVUS_PORT MILVUS_METRICS_PORT SOPHIA_PORT
     cd "$SCRIPT_DIR/../.."
     if poetry run pytest tests/e2e/ -v -m "e2e"; then
         echo -e "${GREEN}✓ Tests passed${NC}"

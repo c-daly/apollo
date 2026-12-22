@@ -98,9 +98,9 @@ run_integration_tests() {
     
     # Export environment for integration tests
     export RUN_INTEGRATION_TESTS=1
-    export NEO4J_URI="${NEO4J_URI:-bolt://localhost:${NEO4J_BOLT_PORT:-27687}}"
+    export NEO4J_URI="${NEO4J_URI:-bolt://localhost:${APOLLO_TEST_NEO4J_BOLT_PORT:-${NEO4J_BOLT_PORT:-27687}}}"
     export NEO4J_USER="${NEO4J_USER:-neo4j}"
-    export NEO4J_PASSWORD="${NEO4J_PASSWORD:-neo4jtest}"
+    export NEO4J_PASSWORD="${NEO4J_PASSWORD:-logosdev}"
     export SOPHIA_HOST="${SOPHIA_HOST:-localhost}"
     export SOPHIA_PORT="${SOPHIA_PORT:-${LOGOS_SOPHIA_API_PORT:-47000}}"
     
@@ -128,13 +128,13 @@ run_e2e_tests() {
     cd "$APOLLO_ROOT"
     
     # Export environment for e2e tests
-    export NEO4J_URI="${NEO4J_URI:-bolt://localhost:27687}"
+    export NEO4J_URI="${NEO4J_URI:-bolt://localhost:${APOLLO_TEST_NEO4J_BOLT_PORT:-27687}}"
     export NEO4J_USER="${NEO4J_USER:-neo4j}"
-    export NEO4J_PASSWORD="${NEO4J_PASSWORD:-neo4jtest}"
+    export NEO4J_PASSWORD="${NEO4J_PASSWORD:-logosdev}"
     export SOPHIA_HOST="${SOPHIA_HOST:-localhost}"
     export SOPHIA_PORT="${SOPHIA_PORT:-${LOGOS_SOPHIA_API_PORT:-47000}}"
     export MILVUS_HOST="${MILVUS_HOST:-localhost}"
-    export MILVUS_PORT="${MILVUS_PORT:-27530}"
+    export MILVUS_PORT="${APOLLO_TEST_MILVUS_PORT:-${MILVUS_PORT:-27530}}"
     
     local pytest_args=("tests/e2e/" "-v" "-m" "e2e")
     
@@ -240,7 +240,7 @@ Prerequisites:
 Environment Variables:
     NEO4J_URI          Neo4j connection URI (default: bolt://localhost:27687)
     NEO4J_USER         Neo4j username (default: neo4j)
-    NEO4J_PASSWORD     Neo4j password (default: neo4jtest)
+    NEO4J_PASSWORD     Neo4j password (default: logosdev)
     SOPHIA_HOST        Sophia mock host (default: localhost)
     SOPHIA_PORT        Sophia mock port (default: 28080)
 EOF
