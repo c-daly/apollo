@@ -103,69 +103,24 @@ class HermesConfig(BaseModel):
 
 
 class PersonaApiConfig(BaseModel):
-    """Configuration for Sophia persona diary API."""
+    """Configuration for the Apollo API used by CLI diagnostics."""
 
     host: str = Field(
         default_factory=lambda: _get_client_host("APOLLO_HOST", "localhost"),
-        description="Persona API host (typically the Sophia service host)",
+        description="Apollo API host",
     )
     port: int = Field(
         default_factory=lambda: int(
             resolve_env_value("APOLLO_PORT", default=str(APOLLO_PORTS.api))
             or APOLLO_PORTS.api
         ),
-        description="Persona API port",
+        description="Apollo API port",
     )
     timeout: int = Field(default=15, description="Request timeout in seconds")
     api_key: Optional[str] = Field(
         default_factory=lambda: os.getenv("APOLLO_API_KEY"),
-        description="Optional bearer token for persona API access",
+        description="Optional bearer token for Apollo API access",
     )
-
-
-class Neo4jConfig(BaseModel):
-    """Configuration for Neo4j HCG connection."""
-
-    uri: str = Field(
-        default_factory=lambda: resolve_env_value(
-            "NEO4J_URI",
-            default=f"bolt://localhost:{APOLLO_PORTS.neo4j_bolt}",
-        )
-        or f"bolt://localhost:{APOLLO_PORTS.neo4j_bolt}",
-        description="Neo4j Bolt URI",
-    )
-    user: str = Field(
-        default_factory=lambda: os.getenv("NEO4J_USER", "neo4j"),
-        description="Neo4j username",
-    )
-    password: str = Field(
-        default_factory=lambda: os.getenv("NEO4J_PASSWORD", "logosdev"),
-        description="Neo4j password",
-    )
-
-
-class MilvusConfig(BaseModel):
-    """Configuration for Milvus vector store connection."""
-
-    host: str = Field(
-        default_factory=lambda: resolve_env_value("MILVUS_HOST", default="localhost")
-        or "localhost",
-        description="Milvus host",
-    )
-    port: int = Field(
-        default_factory=lambda: int(
-            resolve_env_value("MILVUS_PORT", default=str(APOLLO_PORTS.milvus_grpc))
-            or APOLLO_PORTS.milvus_grpc
-        ),
-        description="Milvus gRPC port",
-    )
-
-
-class HCGConfig(BaseModel):
-    """Configuration for HCG infrastructure."""
-
-    neo4j: Neo4jConfig = Field(default_factory=Neo4jConfig)
-    milvus: MilvusConfig = Field(default_factory=MilvusConfig)
 
 
 class ApolloConfig(BaseModel):
@@ -173,18 +128,7 @@ class ApolloConfig(BaseModel):
 
     sophia: SophiaConfig = Field(default_factory=SophiaConfig)
     hermes: HermesConfig = Field(default_factory=HermesConfig)
-    hcg: HCGConfig = Field(default_factory=HCGConfig)
     persona_api: PersonaApiConfig = Field(default_factory=PersonaApiConfig)
-
-    def apply_env_overrides(self) -> None:
-        """Let environment variables override config-file values."""
-        if self.hcg and self.hcg.neo4j:
-            if env_uri := os.getenv("NEO4J_URI"):
-                self.hcg.neo4j.uri = env_uri
-            if env_user := os.getenv("NEO4J_USER"):
-                self.hcg.neo4j.user = env_user
-            if env_password := os.getenv("NEO4J_PASSWORD"):
-                self.hcg.neo4j.password = env_password
 
     @classmethod
     def load(cls) -> "ApolloConfig":
@@ -193,6 +137,4 @@ class ApolloConfig(BaseModel):
         Returns:
             ApolloConfig instance with env overrides applied
         """
-        config = cls()
-        config.apply_env_overrides()
-        return config
+        return cls()

@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 import requests
 
-from apollo.config.settings import PersonaApiConfig
+from apollo.config.settings import PersonaApiConfig, SophiaConfig
 from apollo.sdk import ServiceResponse
 
 
 class PersonaClient:
     """Simple HTTP client for persona diary endpoints exposed by Sophia."""
 
-    def __init__(self, config: PersonaApiConfig) -> None:
+    def __init__(self, config: PersonaApiConfig | SophiaConfig) -> None:
         self.config = config
         self.base_url = _normalize_base_url(config.host, config.port)
         self.timeout = config.timeout
@@ -77,14 +78,22 @@ class PersonaClient:
 
     def get_entry(self, entry_id: str) -> ServiceResponse:
         """Fetch a specific persona entry by ID."""
-        url = f"{self._entries_url}/{entry_id}"
-        return self._request("GET", url, "retrieving persona entry")
+        url = f"{self._entries_url}/{quote(entry_id, safe='')}"
+        return self._request(
+            "GET", url, "retrieving persona entry", missing_is_none=True
+        )
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
     def _request(
-        self, method: str, url: str, action: str, **kwargs: Any
+        self,
+        method: str,
+        url: str,
+        action: str,
+        *,
+        missing_is_none: bool = False,
+        **kwargs: Any,
     ) -> ServiceResponse:
         try:
             response = requests.request(
@@ -98,6 +107,12 @@ class PersonaClient:
             data = response.json() if response.content else None
             return ServiceResponse(success=True, data=data)
         except requests.exceptions.HTTPError as exc:
+            if (
+                missing_is_none
+                and exc.response is not None
+                and exc.response.status_code == 404
+            ):
+                return ServiceResponse(success=True, data=None)
             return ServiceResponse(
                 success=False,
                 error=f"Persona API error while {action}: {exc.response.text or exc}",

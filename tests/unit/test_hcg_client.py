@@ -1,406 +1,142 @@
-"""Tests for HCG client."""
+"""Exercise Apollo's HCG presentation through Sophia's HTTP interface."""
 
 from datetime import datetime
 from unittest.mock import Mock, patch
 
 import pytest
+import requests
 
-from apollo.config.settings import Neo4jConfig
-from apollo.data import HCGClient, Entity, State, Process, CausalEdge
+from apollo.client.hcg_query_client import HCGQueryError
+from apollo.config.settings import SophiaConfig
+from apollo.data.hcg_client import HCGClient
 
-
-@pytest.fixture
-def neo4j_config() -> Neo4jConfig:
-    """Create test Neo4j configuration."""
-    return Neo4jConfig(
-        uri="bolt://localhost:7687",
-        user="neo4j",
-        password="test_password",
-    )
+STAMP = "2026-06-01T12:00:00+00:00"
 
 
 @pytest.fixture
-def mock_driver() -> Mock:
-    """Create mock Neo4j driver."""
-    driver = Mock()
-    session = Mock()
-    driver.session.return_value.__enter__ = Mock(return_value=session)
-    driver.session.return_value.__exit__ = Mock(return_value=None)
-    return driver
+def client():
+    return HCGClient(SophiaConfig(host="sophia.example", port=47000, api_key="token"))
 
 
-def test_hcg_client_initialization(neo4j_config: Neo4jConfig) -> None:
-    """Test HCG client initialization."""
-    client = HCGClient(neo4j_config)
-    assert client.config == neo4j_config
-    assert client._driver is None
+def node(uuid, kind, **props):
+    return {
+        "id": uuid,
+        "type": kind,
+        "name": uuid,
+        "properties": props,
+        "created_at": STAMP,
+        "labels": ["Node"],
+    }
 
 
-def test_hcg_client_connect(neo4j_config: Neo4jConfig) -> None:
-    """Test HCG client connection."""
-    with patch("apollo.data.hcg_client.GraphDatabase") as mock_gd:
-        mock_driver = Mock()
-        mock_gd.driver.return_value = mock_driver
-
-        client = HCGClient(neo4j_config)
-        client.connect()
-
-        mock_gd.driver.assert_called_once_with(
-            neo4j_config.uri,
-            auth=(neo4j_config.user, neo4j_config.password),
-        )
-        assert client._driver == mock_driver
+def edge(uuid, source, target):
+    return {
+        "id": uuid,
+        "source_id": source,
+        "target_id": target,
+        "edge_type": "relates",
+        "properties": {"created_at": STAMP, "weight": 0.4},
+    }
 
 
-def test_hcg_client_close(neo4j_config: Neo4jConfig) -> None:
-    """Test HCG client closure."""
-    with patch("apollo.data.hcg_client.GraphDatabase"):
-        client = HCGClient(neo4j_config)
-        client.connect()
-        assert client._driver is not None
-
-        client.close()
-        assert client._driver is None
+def response(data):
+    result = Mock()
+    result.json.return_value = data
+    result.raise_for_status.return_value = None
+    return result
 
 
-def test_hcg_client_context_manager(neo4j_config: Neo4jConfig) -> None:
-    """Test HCG client as context manager."""
-    with patch("apollo.data.hcg_client.GraphDatabase") as mock_gd:
-        mock_driver = Mock()
-        mock_gd.driver.return_value = mock_driver
-
-        with HCGClient(neo4j_config) as client:
-            assert client._driver == mock_driver
-
-        mock_driver.close.assert_called_once()
-
-
-def test_get_entities(neo4j_config: Neo4jConfig, mock_driver: Mock) -> None:
-    """Test getting entities."""
-    with patch("apollo.data.hcg_client.GraphDatabase") as mock_gd:
-        mock_gd.driver.return_value = mock_driver
-
-        # Mock session and result
-        session = Mock()
-        mock_driver.session.return_value.__enter__.return_value = session
-
-        # Mock node with proper dict behavior
-        node_properties = {"id": "entity_1", "type": "test"}
-        mock_node = Mock()
-        mock_node.id = 1
-        mock_node.labels = ["Entity"]
-        mock_node.__iter__ = lambda self: iter(node_properties.items())
-        mock_node.__getitem__ = lambda self, key: node_properties[key]
-        mock_node.keys = lambda: node_properties.keys()
-        mock_node.values = lambda: node_properties.values()
-        mock_node.items = lambda: node_properties.items()
-
-        mock_record = {"n": mock_node}
-        session.run.return_value = [mock_record]
-
-        client = HCGClient(neo4j_config)
-        entities = client.get_entities(limit=10)
-
-        assert len(entities) == 1
-        assert entities[0].id == "entity_1"
-        assert entities[0].type == "test"
+@patch("apollo.client.hcg_query_client.requests.get")
+def test_entities_use_authenticated_interface(get, client):
+    get.return_value = response([node("n1", "concept", description="example")])
+    entities = client.get_entities("concept", limit=3, offset=2)
+    assert entities[0].id == "n1"
+    assert entities[0].properties["name"] == "n1"
+    assert entities[0].created_at == datetime.fromisoformat(STAMP)
+    assert get.call_args.args == ("http://sophia.example:47000/hcg/entities",)
+    assert get.call_args.kwargs["params"] == {
+        "type": "concept",
+        "limit": 3,
+        "offset": 2,
+    }
+    assert get.call_args.kwargs["headers"]["Authorization"] == "Bearer token"
 
 
-def test_get_entity_by_id(neo4j_config: Neo4jConfig, mock_driver: Mock) -> None:
-    """Test getting entity by ID."""
-    with patch("apollo.data.hcg_client.GraphDatabase") as mock_gd:
-        mock_gd.driver.return_value = mock_driver
-
-        session = Mock()
-        mock_driver.session.return_value.__enter__.return_value = session
-
-        # Mock node with proper dict behavior
-        node_properties = {"id": "entity_1", "type": "test"}
-        mock_node = Mock()
-        mock_node.id = 1
-        mock_node.labels = ["Entity"]
-        mock_node.__iter__ = lambda self: iter(node_properties.items())
-        mock_node.__getitem__ = lambda self, key: node_properties[key]
-        mock_node.keys = lambda: node_properties.keys()
-        mock_node.values = lambda: node_properties.values()
-        mock_node.items = lambda: node_properties.items()
-
-        session.run.return_value.single.return_value = {"n": mock_node}
-
-        client = HCGClient(neo4j_config)
-        entity = client.get_entity_by_id("entity_1")
-
-        assert entity is not None
-        assert entity.id == "entity_1"
+@patch("apollo.client.hcg_query_client.requests.get")
+def test_get_entity_not_found(get, client):
+    result = response(None)
+    result.status_code = 404
+    result.text = "not found"
+    result.raise_for_status.side_effect = requests.HTTPError("404")
+    get.return_value = result
+    assert client.get_entity_by_id("missing") is None
 
 
-def test_get_entity_by_id_not_found(
-    neo4j_config: Neo4jConfig, mock_driver: Mock
-) -> None:
-    """Test getting non-existent entity."""
-    with patch("apollo.data.hcg_client.GraphDatabase") as mock_gd:
-        mock_gd.driver.return_value = mock_driver
-
-        session = Mock()
-        mock_driver.session.return_value.__enter__.return_value = session
-        session.run.return_value.single.return_value = None
-
-        client = HCGClient(neo4j_config)
-        entity = client.get_entity_by_id("nonexistent")
-
-        assert entity is None
+@patch("apollo.client.hcg_query_client.requests.get")
+def test_health_recovers_without_recreating_client(get, client):
+    get.side_effect = [
+        requests.ConnectionError("offline"),
+        response({"neo4j_connected": True}),
+    ]
+    assert not client.health_check()
+    assert client.health_check()
 
 
-def test_health_check_success(neo4j_config: Neo4jConfig, mock_driver: Mock) -> None:
-    """Test successful health check."""
-    with patch("apollo.data.hcg_client.GraphDatabase") as mock_gd:
-        mock_gd.driver.return_value = mock_driver
-
-        session = Mock()
-        mock_driver.session.return_value.__enter__.return_value = session
-        session.run.return_value.single.return_value = {"1": 1}
-
-        client = HCGClient(neo4j_config)
-        assert client.health_check() is True
-
-
-def test_health_check_failure(neo4j_config: Neo4jConfig) -> None:
-    """Test failed health check."""
-    with patch("apollo.data.hcg_client.GraphDatabase") as mock_gd:
-        mock_gd.driver.side_effect = Exception("Connection failed")
-
-        client = HCGClient(neo4j_config)
-        assert client.health_check() is False
-
-
-def test_entity_model() -> None:
-    """Test Entity model."""
-    entity = Entity(
-        id="test_1",
-        type="goal",
-        properties={"name": "Test Goal"},
-        labels=["Goal"],
-    )
-    assert entity.id == "test_1"
-    assert entity.type == "goal"
-    assert entity.properties["name"] == "Test Goal"
-    assert "Goal" in entity.labels
+@patch("apollo.client.hcg_query_client.requests.get")
+def test_process_state_and_history_models(get, client):
+    get.side_effect = [
+        response([node("p1", "process", status="running", inputs='["s1"]')]),
+        response([node("s1", "state", variables='{"level": 1}', timestamp=STAMP)]),
+        response([node("plan1", "plan", goal_id="goal", status="pending", steps="[]")]),
+        response(
+            [
+                node(
+                    "h1",
+                    "state_history",
+                    state_id="s1",
+                    timestamp=STAMP,
+                    changes='{"level": 2}',
+                )
+            ]
+        ),
+    ]
+    assert client.get_processes("running")[0].inputs == ["s1"]
+    assert client.get_states()[0].variables == {"level": 1}
+    assert client.get_plan_history("goal")[0].goal_id == "goal"
+    assert client.get_state_history("s1")[0].changes == {"level": 2}
 
 
-def test_state_model() -> None:
-    """Test State model."""
-    state = State(
-        id="state_1",
-        description="Test state",
-        variables={"x": 1, "y": 2},
-        timestamp=datetime.now(),
-    )
-    assert state.id == "state_1"
-    assert state.description == "Test state"
-    assert state.variables["x"] == 1
+@patch("apollo.client.hcg_query_client.requests.get")
+def test_incident_edges_include_both_directions_and_dedupe(get, client):
+    outgoing = edge("e1", "n1", "n2")
+    self_loop = edge("e2", "n1", "n1")
+    incoming = edge("e3", "n3", "n1")
+    get.side_effect = [response([outgoing, self_loop]), response([self_loop, incoming])]
+    edges = client.get_causal_edges("n1")
+    assert [entry.id for entry in edges] == ["e1", "e2", "e3"]
+    assert get.call_args_list[0].kwargs["params"]["source_id"] == "n1"
+    assert get.call_args_list[1].kwargs["params"]["target_id"] == "n1"
 
 
-def test_process_model() -> None:
-    """Test Process model."""
-    process = Process(
-        id="process_1",
-        name="Test Process",
-        status="completed",
-        created_at=datetime.now(),
-    )
-    assert process.id == "process_1"
-    assert process.name == "Test Process"
-    assert process.status == "completed"
-
-
-def test_causal_edge_model() -> None:
-    """Test CausalEdge model."""
-    edge = CausalEdge(
-        id="edge_1",
-        source_id="entity_1",
-        target_id="entity_2",
-        edge_type="causes",
-        weight=1.0,
-        created_at=datetime.now(),
-    )
-    assert edge.id == "edge_1"
-    assert edge.source_id == "entity_1"
-    assert edge.target_id == "entity_2"
-    assert edge.edge_type == "causes"
-
-
-def test_get_states(neo4j_config: Neo4jConfig, mock_driver: Mock) -> None:
-    """Test getting states."""
-    with patch("apollo.data.hcg_client.GraphDatabase") as mock_gd:
-        mock_gd.driver.return_value = mock_driver
-
-        session = Mock()
-        mock_driver.session.return_value.__enter__.return_value = session
-
-        # Mock state node
-        node_properties = {
-            "id": "state_1",
-            "description": "Test state",
-            "variables": {"x": 1},
-            "timestamp": datetime.now().isoformat(),
+@patch("apollo.client.hcg_query_client.requests.get")
+def test_graph_snapshot_preserves_data(get, client):
+    get.return_value = response(
+        {
+            "entities": [node("n1", "concept"), node("n2", "concept")],
+            "edges": [edge("e1", "n1", "n2")],
+            "timestamp": STAMP,
         }
-        mock_node = Mock()
-        mock_node.id = 1
-        mock_node.labels = ["State"]
-        mock_node.__iter__ = lambda self: iter(node_properties.items())
-        mock_node.__getitem__ = lambda self, key: node_properties[key]
-        mock_node.keys = lambda: node_properties.keys()
-        mock_node.values = lambda: node_properties.values()
-        mock_node.items = lambda: node_properties.items()
-        mock_node.get = lambda key, default=None: node_properties.get(key, default)
-
-        session.run.return_value = [{"s": mock_node}]
-
-        client = HCGClient(neo4j_config)
-        states = client.get_states(limit=10)
-
-        assert len(states) == 1
-        assert states[0].id == "state_1"
-        assert states[0].description == "Test state"
+    )
+    snapshot = client.get_graph_snapshot(["concept"], limit=10)
+    assert [entry.id for entry in snapshot.entities] == ["n1", "n2"]
+    assert snapshot.edges[0].weight == 0.4
+    assert snapshot.timestamp == datetime.fromisoformat(STAMP)
+    assert snapshot.metadata["entity_count"] == 2
 
 
-def test_get_processes(neo4j_config: Neo4jConfig, mock_driver: Mock) -> None:
-    """Test getting processes."""
-    with patch("apollo.data.hcg_client.GraphDatabase") as mock_gd:
-        mock_gd.driver.return_value = mock_driver
-
-        session = Mock()
-        mock_driver.session.return_value.__enter__.return_value = session
-
-        # Mock process node
-        node_properties = {
-            "id": "process_1",
-            "name": "Test Process",
-            "status": "running",
-            "created_at": datetime.now().isoformat(),
-        }
-        mock_node = Mock()
-        mock_node.id = 1
-        mock_node.labels = ["Process"]
-        mock_node.__iter__ = lambda self: iter(node_properties.items())
-        mock_node.__getitem__ = lambda self, key: node_properties[key]
-        mock_node.keys = lambda: node_properties.keys()
-        mock_node.values = lambda: node_properties.values()
-        mock_node.items = lambda: node_properties.items()
-        mock_node.get = lambda key, default=None: node_properties.get(key, default)
-
-        session.run.return_value = [{"p": mock_node}]
-
-        client = HCGClient(neo4j_config)
-        processes = client.get_processes(limit=10)
-
-        assert len(processes) == 1
-        assert processes[0].id == "process_1"
-        assert processes[0].name == "Test Process"
-        assert processes[0].status == "running"
-
-
-def test_get_processes_with_status_filter(
-    neo4j_config: Neo4jConfig, mock_driver: Mock
-) -> None:
-    """Test getting processes filtered by status."""
-    with patch("apollo.data.hcg_client.GraphDatabase") as mock_gd:
-        mock_gd.driver.return_value = mock_driver
-
-        session = Mock()
-        mock_driver.session.return_value.__enter__.return_value = session
-
-        # Mock process node
-        node_properties = {
-            "id": "process_1",
-            "name": "Completed Process",
-            "status": "completed",
-            "created_at": datetime.now().isoformat(),
-        }
-        mock_node = Mock()
-        mock_node.id = 1
-        mock_node.labels = ["Process"]
-        mock_node.__iter__ = lambda self: iter(node_properties.items())
-        mock_node.__getitem__ = lambda self, key: node_properties[key]
-        mock_node.keys = lambda: node_properties.keys()
-        mock_node.values = lambda: node_properties.values()
-        mock_node.items = lambda: node_properties.items()
-        mock_node.get = lambda key, default=None: node_properties.get(key, default)
-
-        session.run.return_value = [{"p": mock_node}]
-
-        client = HCGClient(neo4j_config)
-        processes = client.get_processes(status="completed", limit=10)
-
-        assert len(processes) == 1
-        assert processes[0].status == "completed"
-        # Verify the query was called with the status parameter
-        session.run.assert_called_once()
-        call_kwargs = session.run.call_args[1]
-        assert call_kwargs.get("status") == "completed"
-
-
-def test_get_causal_edges(neo4j_config: Neo4jConfig, mock_driver: Mock) -> None:
-    """Test getting causal edges."""
-    with patch("apollo.data.hcg_client.GraphDatabase") as mock_gd:
-        mock_gd.driver.return_value = mock_driver
-
-        session = Mock()
-        mock_driver.session.return_value.__enter__.return_value = session
-
-        # Mock source and target nodes with proper dict behavior
-        source_props = {"id": "entity_1", "type": "goal"}
-        target_props = {"id": "entity_2", "type": "plan"}
-
-        source_node = Mock()
-        source_node.__getitem__ = lambda self, key: source_props[key]
-        source_node.keys = lambda: source_props.keys()
-        source_node.values = lambda: source_props.values()
-        source_node.items = lambda: source_props.items()
-
-        target_node = Mock()
-        target_node.__getitem__ = lambda self, key: target_props[key]
-        target_node.keys = lambda: target_props.keys()
-        target_node.values = lambda: target_props.values()
-        target_node.items = lambda: target_props.items()
-
-        # Mock relationship with proper dict behavior
-        rel_props = {"weight": 1.0, "created_at": datetime.now().isoformat()}
-        mock_rel = Mock()
-        mock_rel.type = "causes"
-        mock_rel.__iter__ = lambda self: iter(rel_props.items())
-        mock_rel.__getitem__ = lambda self, key: rel_props[key]
-        mock_rel.keys = lambda: rel_props.keys()
-        mock_rel.values = lambda: rel_props.values()
-        mock_rel.items = lambda: rel_props.items()
-        mock_rel.get = lambda key, default=None: rel_props.get(key, default)
-
-        session.run.return_value = [{"n": source_node, "r": mock_rel, "m": target_node}]
-
-        client = HCGClient(neo4j_config)
-        edges = client.get_causal_edges(limit=10)
-
-        assert len(edges) == 1
-        assert edges[0].source_id == "entity_1"
-        assert edges[0].target_id == "entity_2"
-        assert edges[0].edge_type == "causes"
-
-
-def test_get_causal_edges_by_entity(
-    neo4j_config: Neo4jConfig, mock_driver: Mock
-) -> None:
-    """Test getting causal edges filtered by entity ID."""
-    with patch("apollo.data.hcg_client.GraphDatabase") as mock_gd:
-        mock_gd.driver.return_value = mock_driver
-
-        session = Mock()
-        mock_driver.session.return_value.__enter__.return_value = session
-        session.run.return_value = []
-
-        client = HCGClient(neo4j_config)
-        client.get_causal_edges(entity_id="entity_1", limit=10)
-
-        # Verify the query included entity_id parameter
-        session.run.assert_called_once()
-        call_kwargs = session.run.call_args[1]
-        assert call_kwargs.get("entity_id") == "entity_1"
+@patch("apollo.client.hcg_query_client.requests.get")
+def test_connection_failure_is_explicit(get, client):
+    get.side_effect = requests.ConnectionError("offline")
+    with pytest.raises(HCGQueryError) as caught:
+        client.get_entities()
+    assert caught.value.status_code == 503

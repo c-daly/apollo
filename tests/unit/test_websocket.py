@@ -7,19 +7,18 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 import websockets
 
-from apollo.config.settings import Neo4jConfig
+from apollo.config.settings import SophiaConfig
 from apollo.data.models import CausalEdge, Entity, GraphSnapshot, State
 from apollo.data.websocket_server import HCGWebSocketServer
 
 
 @pytest.fixture
-def neo4j_config():
-    """Neo4j configuration fixture."""
-    return Neo4jConfig(
-        uri="bolt://localhost:7687",
-        username="neo4j",
-        password="test_password",
-        database="neo4j",
+def sophia_config():
+    """Sophia configuration fixture."""
+    return SophiaConfig(
+        host="localhost",
+        port=47000,
+        api_key="test_token",
     )
 
 
@@ -72,16 +71,16 @@ def sample_snapshot(sample_entities, sample_edges):
 class TestHCGWebSocketServer:
     """Test HCGWebSocketServer class."""
 
-    def test_server_initialization(self, neo4j_config):
+    def test_server_initialization(self, sophia_config):
         """Test WebSocket server initializes with correct config."""
         server = HCGWebSocketServer(
-            neo4j_config=neo4j_config,
+            sophia_config=sophia_config,
             host="0.0.0.0",
             port=9999,
             poll_interval=2.0,
         )
 
-        assert server.neo4j_config == neo4j_config
+        assert server.hcg_client.config == sophia_config
         assert server.host == "0.0.0.0"
         assert server.port == 9999
         assert server.poll_interval == 2.0
@@ -90,18 +89,16 @@ class TestHCGWebSocketServer:
         assert server._running is False
 
     @pytest.mark.asyncio
-    async def test_register_client(self, neo4j_config, sample_snapshot):
+    async def test_register_client(self, sophia_config, sample_snapshot):
         """Test registering a WebSocket client."""
-        server = HCGWebSocketServer(neo4j_config)
+        server = HCGWebSocketServer(sophia_config)
 
         mock_websocket = AsyncMock()
         mock_websocket.send = AsyncMock()
 
         # Mock HCGClient to return snapshot
-        with patch("apollo.data.websocket_server.HCGClient") as mock_hcg:
-            mock_client_instance = Mock()
+        with patch.object(server, "hcg_client") as mock_client_instance:
             mock_client_instance.get_graph_snapshot.return_value = sample_snapshot
-            mock_hcg.return_value.__enter__.return_value = mock_client_instance
 
             await server.register(mock_websocket)
 
@@ -114,9 +111,9 @@ class TestHCGWebSocketServer:
         assert "entities" in sent_message["data"]
 
     @pytest.mark.asyncio
-    async def test_unregister_client(self, neo4j_config):
+    async def test_unregister_client(self, sophia_config):
         """Test unregistering a WebSocket client."""
-        server = HCGWebSocketServer(neo4j_config)
+        server = HCGWebSocketServer(sophia_config)
 
         mock_websocket = Mock()
         server.clients.add(mock_websocket)
@@ -126,15 +123,13 @@ class TestHCGWebSocketServer:
         assert mock_websocket not in server.clients
 
     @pytest.mark.asyncio
-    async def test_send_snapshot(self, neo4j_config, sample_snapshot):
+    async def test_send_snapshot(self, sophia_config, sample_snapshot):
         """Test sending snapshot to a client."""
-        server = HCGWebSocketServer(neo4j_config)
+        server = HCGWebSocketServer(sophia_config)
         mock_websocket = AsyncMock()
 
-        with patch("apollo.data.websocket_server.HCGClient") as mock_hcg:
-            mock_client_instance = Mock()
+        with patch.object(server, "hcg_client") as mock_client_instance:
             mock_client_instance.get_graph_snapshot.return_value = sample_snapshot
-            mock_hcg.return_value.__enter__.return_value = mock_client_instance
 
             await server.send_snapshot(mock_websocket)
 
@@ -147,14 +142,14 @@ class TestHCGWebSocketServer:
         assert len(sent_message["data"]["edges"]) == 1
 
     @pytest.mark.asyncio
-    async def test_send_snapshot_error_handling(self, neo4j_config):
+    async def test_send_snapshot_error_handling(self, sophia_config):
         """Test error handling when sending snapshot fails."""
-        server = HCGWebSocketServer(neo4j_config)
+        server = HCGWebSocketServer(sophia_config)
         mock_websocket = AsyncMock()
 
-        with patch("apollo.data.websocket_server.HCGClient") as mock_hcg:
-            mock_hcg.return_value.__enter__.side_effect = Exception(
-                "Neo4j connection failed"
+        with patch.object(server, "hcg_client") as mock_client_instance:
+            mock_client_instance.get_graph_snapshot.side_effect = Exception(
+                "Sophia connection failed"
             )
 
             await server.send_snapshot(mock_websocket)
@@ -163,12 +158,12 @@ class TestHCGWebSocketServer:
         sent_message = json.loads(mock_websocket.send.call_args[0][0])
 
         assert sent_message["type"] == "error"
-        assert "Neo4j connection failed" in sent_message["message"]
+        assert "Sophia connection failed" in sent_message["message"]
 
     @pytest.mark.asyncio
-    async def test_broadcast_update(self, neo4j_config):
+    async def test_broadcast_update(self, sophia_config):
         """Test broadcasting updates to multiple clients."""
-        server = HCGWebSocketServer(neo4j_config)
+        server = HCGWebSocketServer(sophia_config)
 
         # Add multiple mock clients
         clients = [AsyncMock() for _ in range(3)]
@@ -191,9 +186,9 @@ class TestHCGWebSocketServer:
             assert sent_message["data"]["test"] == "value"
 
     @pytest.mark.asyncio
-    async def test_broadcast_to_no_clients(self, neo4j_config):
+    async def test_broadcast_to_no_clients(self, sophia_config):
         """Test broadcasting when no clients are connected."""
-        server = HCGWebSocketServer(neo4j_config)
+        server = HCGWebSocketServer(sophia_config)
 
         update = {"type": "update", "data": {}}
 
@@ -201,9 +196,9 @@ class TestHCGWebSocketServer:
         await server.broadcast_update(update)
 
     @pytest.mark.asyncio
-    async def test_check_for_updates(self, neo4j_config):
+    async def test_check_for_updates(self, sophia_config):
         """Test checking for updates from HCG."""
-        server = HCGWebSocketServer(neo4j_config)
+        server = HCGWebSocketServer(sophia_config)
 
         # Add a mock client
         mock_websocket = AsyncMock()
@@ -220,10 +215,8 @@ class TestHCGWebSocketServer:
             )
         ]
 
-        with patch("apollo.data.websocket_server.HCGClient") as mock_hcg:
-            mock_client_instance = Mock()
+        with patch.object(server, "hcg_client") as mock_client_instance:
             mock_client_instance.get_state_history.return_value = mock_history
-            mock_hcg.return_value.__enter__.return_value = mock_client_instance
 
             await server.check_for_updates()
 
@@ -234,19 +227,17 @@ class TestHCGWebSocketServer:
         assert "history" in sent_message["data"]
 
     @pytest.mark.asyncio
-    async def test_handle_client_ping(self, neo4j_config, sample_snapshot):
+    async def test_handle_client_ping(self, sophia_config, sample_snapshot):
         """Test handling ping message from client."""
-        server = HCGWebSocketServer(neo4j_config)
+        server = HCGWebSocketServer(sophia_config)
 
         mock_websocket = AsyncMock()
         # Mock async iteration
         ping_message = json.dumps({"type": "ping"})
         mock_websocket.__aiter__.return_value = iter([ping_message])
 
-        with patch("apollo.data.websocket_server.HCGClient") as mock_hcg:
-            mock_client_instance = Mock()
+        with patch.object(server, "hcg_client") as mock_client_instance:
             mock_client_instance.get_graph_snapshot.return_value = sample_snapshot
-            mock_hcg.return_value.__enter__.return_value = mock_client_instance
 
             await server.handle_client(mock_websocket)
 
@@ -257,18 +248,16 @@ class TestHCGWebSocketServer:
         assert "timestamp" in pong_message
 
     @pytest.mark.asyncio
-    async def test_handle_client_subscribe(self, neo4j_config, sample_snapshot):
+    async def test_handle_client_subscribe(self, sophia_config, sample_snapshot):
         """Test handling subscribe message from client."""
-        server = HCGWebSocketServer(neo4j_config)
+        server = HCGWebSocketServer(sophia_config)
 
         mock_websocket = AsyncMock()
         subscribe_message = json.dumps({"type": "subscribe"})
         mock_websocket.__aiter__.return_value = iter([subscribe_message])
 
-        with patch("apollo.data.websocket_server.HCGClient") as mock_hcg:
-            mock_client_instance = Mock()
+        with patch.object(server, "hcg_client") as mock_client_instance:
             mock_client_instance.get_graph_snapshot.return_value = sample_snapshot
-            mock_hcg.return_value.__enter__.return_value = mock_client_instance
 
             await server.handle_client(mock_websocket)
 
@@ -276,18 +265,16 @@ class TestHCGWebSocketServer:
         assert mock_websocket.send.call_count == 2
 
     @pytest.mark.asyncio
-    async def test_handle_client_invalid_json(self, neo4j_config, sample_snapshot):
+    async def test_handle_client_invalid_json(self, sophia_config, sample_snapshot):
         """Test handling invalid JSON from client."""
-        server = HCGWebSocketServer(neo4j_config)
+        server = HCGWebSocketServer(sophia_config)
 
         mock_websocket = AsyncMock()
         invalid_message = "not valid json {"
         mock_websocket.__aiter__.return_value = iter([invalid_message])
 
-        with patch("apollo.data.websocket_server.HCGClient") as mock_hcg:
-            mock_client_instance = Mock()
+        with patch.object(server, "hcg_client") as mock_client_instance:
             mock_client_instance.get_graph_snapshot.return_value = sample_snapshot
-            mock_hcg.return_value.__enter__.return_value = mock_client_instance
 
             await server.handle_client(mock_websocket)
 
@@ -298,9 +285,11 @@ class TestHCGWebSocketServer:
         assert "Invalid JSON" in error_message["message"]
 
     @pytest.mark.asyncio
-    async def test_handle_client_connection_closed(self, neo4j_config, sample_snapshot):
+    async def test_handle_client_connection_closed(
+        self, sophia_config, sample_snapshot
+    ):
         """Test handling connection close gracefully."""
-        server = HCGWebSocketServer(neo4j_config)
+        server = HCGWebSocketServer(sophia_config)
 
         mock_websocket = AsyncMock()
         # Simulate connection closed during iteration
@@ -323,10 +312,8 @@ class TestHCGWebSocketServer:
 
         mock_websocket.__aiter__ = lambda self: ClosingIterator(messages)
 
-        with patch("apollo.data.websocket_server.HCGClient") as mock_hcg:
-            mock_client_instance = Mock()
+        with patch.object(server, "hcg_client") as mock_client_instance:
             mock_client_instance.get_graph_snapshot.return_value = sample_snapshot
-            mock_hcg.return_value.__enter__.return_value = mock_client_instance
 
             # Should not raise exception
             await server.handle_client(mock_websocket)

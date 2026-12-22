@@ -1,14 +1,9 @@
-"""Thin HTTP client for Sophia's Hybrid Causal Graph (``/hcg/*``) endpoints.
-
-Sophia is the Neo4j gatekeeper: this client never touches Neo4j directly,
-it only issues authenticated HTTP requests against Sophia's read API. It is
-intentionally separate from :class:`apollo.data.HCGClient` (the Neo4j-based
-client) to avoid coupling the CLI to a database driver.
-"""
+"""HTTP client for Sophia's Hybrid Causal Graph (``/hcg/*``) endpoints."""
 
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 import requests
 
@@ -17,6 +12,10 @@ from apollo.config.settings import SophiaConfig
 
 class HCGQueryError(Exception):
     """Raised when an HCG HTTP query fails (connection or HTTP error)."""
+
+    def __init__(self, message: str, status_code: int = 503) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def _normalize_base_url(host: str, port: int) -> str:
@@ -67,14 +66,16 @@ class HCGQueryClient:
             detail = f" - {snippet}" if snippet else ""
             raise HCGQueryError(
                 f"Sophia HCG request to {url} failed with status "
-                f"{response.status_code}{detail}"
+                f"{response.status_code}{detail}",
+                status_code=response.status_code,
             ) from exc
 
         try:
             return response.json()
         except ValueError as exc:
             raise HCGQueryError(
-                f"Sophia HCG response from {url} was not valid JSON: {exc}"
+                f"Sophia HCG response from {url} was not valid JSON: {exc}",
+                status_code=502,
             ) from exc
 
     def stats(self) -> Dict[str, Any]:
@@ -104,5 +105,36 @@ class HCGQueryClient:
 
     def entity(self, uuid: str) -> Dict[str, Any]:
         """Return an entity object from ``GET /hcg/entities/{uuid}``."""
-        result = self._get(f"/hcg/entities/{uuid}")
+        result = self._get(f"/hcg/entities/{quote(uuid, safe='')}")
         return result if isinstance(result, dict) else {}
+
+    def health_check(self) -> bool:
+        """Report the HCG readiness published by Sophia."""
+        try:
+            result = self._get("/hcg/health")
+            return isinstance(result, dict) and result.get("neo4j_connected") is True
+        except HCGQueryError:
+            return False
+
+    def list_nodes(self, resource: str, **params: Any) -> List[Dict[str, Any]]:
+        """List records exposed through the HCG interface."""
+        result = self._get(
+            f"/hcg/{resource}",
+            params={key: value for key, value in params.items() if value is not None},
+        )
+        if not isinstance(result, list):
+            raise HCGQueryError(
+                f"Unexpected response from /hcg/{resource}", status_code=502
+            )
+        return result
+
+    def snapshot(self, limit: int, entity_type: Optional[str] = None) -> Dict[str, Any]:
+        params: Dict[str, Any] = {"limit": limit}
+        if entity_type:
+            params["entity_type"] = entity_type
+        result = self._get("/hcg/snapshot", params=params)
+        if not isinstance(result, dict):
+            raise HCGQueryError(
+                "Unexpected response from /hcg/snapshot", status_code=502
+            )
+        return result

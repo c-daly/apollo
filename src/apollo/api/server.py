@@ -1,6 +1,6 @@
 """FastAPI server for Apollo HCG data access.
 
-This server provides REST API endpoints to query Neo4j HCG data,
+This server provides REST API endpoints to query Sophia's HCG data,
 stream telemetry, and serve real-time diagnostics.
 """
 
@@ -40,9 +40,10 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from apollo.client.hermes_client import HermesClient
+from apollo.client.hcg_query_client import HCGQueryError
 from apollo.config.settings import ApolloConfig
 from apollo.data.hcg_client import HCGClient, validate_entity_id
-from apollo.data.persona_store import PersonaDiaryStore
+from apollo.data.persona_store import PersonaDiaryStore, PersonaUnavailable
 from apollo.data.models import (
     Entity,
     State,
@@ -162,7 +163,7 @@ class DiagnosticsManager:
         self._telemetry = TelemetrySnapshot(
             api_latency_ms=0.0,
             request_count=0,
-            success_rate=100.0,
+            success_rate=0.0,
             active_plans=0,
             last_update=datetime.now(timezone.utc),
             active_websockets=0,
@@ -249,7 +250,7 @@ class DiagnosticsManager:
         await self._broadcast(
             DiagnosticsEvent(
                 type="persona_entry",
-                data=entry.model_dump(mode="json"),
+                data={**entry.model_dump(mode="json"), "entry_id": entry.id},
             ).model_dump(mode="json")
         )
 
@@ -329,27 +330,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             otlp_endpoint=otlp_endpoint,
         )
 
-    # Startup: Initialize HCG client
+    # Interface clients do not connect to peers during startup.
     config = ApolloConfig.load()
-    if config.hcg and config.hcg.neo4j:
-        hcg_client = HCGClient(config.hcg.neo4j)
-        hcg_client.connect()
-        print("HCG client connected to Neo4j")
-        diagnostics_manager._logs.clear()
-        await diagnostics_manager.record_log("info", "HCG client connected to Neo4j")
-
-        try:
-            persona_store = PersonaDiaryStore(config.hcg.neo4j)
-            persona_store.connect()
-            await diagnostics_manager.record_log(
-                "info", "Persona diary store connected to Neo4j"
-            )
-        except Exception as exc:  # noqa: BLE001
-            persona_store = None
-            await diagnostics_manager.record_log(
-                "warning",
-                f"Persona diary store unavailable, falling back to memory: {exc}",
-            )
+    hcg_client = HCGClient(config.sophia) if config.sophia else None
+    persona_store = PersonaDiaryStore(config.sophia) if config.sophia else None
+    hermes_client = None
     if config.hermes:
         try:
             hermes_client = HermesClient(config.hermes)
@@ -362,6 +347,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     async def telemetry_poller() -> None:
         consecutive_failures = 0
+        attempts = 0
+        successes = 0
 
         while True:
             if not hcg_client:
@@ -375,11 +362,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     datetime.now(timezone.utc) - start
                 ).total_seconds() * 1000.0
 
-                processes = await asyncio.to_thread(
-                    hcg_client.get_processes, "running", 10, 0
-                )
-                active_plans = sum(1 for p in processes if p.status == "running")
-                success_rate = 100.0 if health else 92.0
+                attempts += 1
+                successes += int(health)
+                active_plans = diagnostics_manager.get_telemetry().active_plans
+                if health:
+                    processes = await asyncio.to_thread(
+                        hcg_client.get_processes, "running", 500, 0
+                    )
+                    active_plans = sum(1 for p in processes if p.status == "running")
+                success_rate = 100.0 * successes / attempts
 
                 await diagnostics_manager.update_telemetry(
                     api_latency_ms=latency_ms,
@@ -395,7 +386,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 )
 
                 # Reset failure counter on success
-                if consecutive_failures > 0:
+                if health and consecutive_failures > 0:
                     await diagnostics_manager.record_log(
                         "info",
                         f"HCG connection recovered after {consecutive_failures} failures",
@@ -428,26 +419,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
         yield  # Application runs here
 
-        # Shutdown: Close HCG client and persona store
+        # Shutdown: stop background polling before closing the HTTP pool.
         # NOTE: This cleanup code MUST be inside the async with block
         # so it runs BEFORE the HTTP client is closed
         if diagnostics_task:
             diagnostics_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await diagnostics_task
-        if persona_store:
-            persona_store.close()
-            await diagnostics_manager.record_log(
-                "info", "Persona diary store disconnected"
-            )
-        if hcg_client:
-            hcg_client.close()
-            print("HCG client disconnected")
+        hcg_client = None
+        persona_store = None
+        hermes_client = None
 
 
 app = FastAPI(
     title="Apollo HCG API",
-    description="REST API for querying HCG graph data from Neo4j",
+    description="REST API for querying HCG graph data through Sophia",
     version="0.1.0",
     lifespan=lifespan,
 )
@@ -542,6 +528,12 @@ async def health_check() -> HealthResponse:
     )
 
 
+def _hcg_failure_status(exc: Exception) -> int:
+    if isinstance(exc, HCGQueryError):
+        return exc.status_code
+    return 500
+
+
 @app.get("/api/hcg/entities", response_model=List[Entity])
 async def get_entities(
     type: Optional[str] = Query(None, description="Filter by entity type"),
@@ -568,7 +560,8 @@ async def get_entities(
             span.set_status(StatusCode.ERROR, str(e))
             span.record_exception(e)
             raise HTTPException(
-                status_code=500, detail=f"Failed to fetch entities: {str(e)}"
+                status_code=_hcg_failure_status(e),
+                detail=f"Failed to fetch entities: {str(e)}",
             )
 
 
@@ -595,7 +588,10 @@ async def get_entity(entity_id: str) -> Entity:
         # Input validation error from validate_entity_id
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to fetch entity: {str(e)}")
+        raise HTTPException(
+            status_code=_hcg_failure_status(e),
+            detail=f"Failed to fetch entity: {str(e)}",
+        )
 
 
 @app.get("/api/hcg/states", response_model=List[State])
@@ -613,7 +609,10 @@ async def get_states(
         )
         return states
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to fetch states: {str(e)}")
+        raise HTTPException(
+            status_code=_hcg_failure_status(e),
+            detail=f"Failed to fetch states: {str(e)}",
+        )
 
 
 @app.get("/api/hcg/processes", response_model=List[Process])
@@ -636,7 +635,8 @@ async def get_processes(
         return processes
     except Exception as e:
         raise HTTPException(
-            status_code=500, detail=f"Failed to fetch processes: {str(e)}"
+            status_code=_hcg_failure_status(e),
+            detail=f"Failed to fetch processes: {str(e)}",
         )
 
 
@@ -661,7 +661,10 @@ async def get_causal_edges(
         )
         return edges
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to fetch edges: {str(e)}")
+        raise HTTPException(
+            status_code=_hcg_failure_status(e),
+            detail=f"Failed to fetch edges: {str(e)}",
+        )
 
 
 @app.get("/api/hcg/plans", response_model=List[PlanHistory])
@@ -680,7 +683,8 @@ async def get_plan_history(
         return plans
     except Exception as e:
         raise HTTPException(
-            status_code=500, detail=f"Failed to fetch plan history: {str(e)}"
+            status_code=_hcg_failure_status(e),
+            detail=f"Failed to fetch plan history: {str(e)}",
         )
 
 
@@ -702,7 +706,8 @@ async def get_state_history(
         return history
     except Exception as e:
         raise HTTPException(
-            status_code=500, detail=f"Failed to fetch state history: {str(e)}"
+            status_code=_hcg_failure_status(e),
+            detail=f"Failed to fetch state history: {str(e)}",
         )
 
 
@@ -732,7 +737,8 @@ async def get_graph_snapshot(
             span.set_status(StatusCode.ERROR, str(e))
             span.record_exception(e)
             raise HTTPException(
-                status_code=500, detail=f"Failed to fetch graph snapshot: {str(e)}"
+                status_code=_hcg_failure_status(e),
+                detail=f"Failed to fetch graph snapshot: {str(e)}",
             )
 
 
@@ -786,19 +792,6 @@ async def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
                     persona_sentiment=None,
                     persona_confidence=None,
                     session_id=session_id,
-                )
-
-                persona_metadata = {
-                    **metadata,
-                    "hermes_response_id": llm_payload.get("id"),
-                    "hermes_provider": llm_payload.get("provider"),
-                    "hermes_model": llm_payload.get("model"),
-                }
-                latest_user_message = _latest_user_message(request.messages)
-                await _persist_persona_entry_from_chat(
-                    content=accumulated,
-                    summary=latest_user_message or accumulated,
-                    metadata=persona_metadata,
                 )
 
                 await diagnostics_manager.record_log(
@@ -882,40 +875,6 @@ def _sse_event(payload: Dict[str, Any]) -> str:
     return f"data: {json.dumps(payload)}\n\n"
 
 
-def _latest_user_message(messages: List[ChatMessagePayload]) -> Optional[str]:
-    for msg in reversed(messages):
-        if msg.role == "user" and msg.content:
-            return msg.content
-    return None
-
-
-async def _persist_persona_entry_from_chat(
-    *, content: str, summary: str, metadata: Dict[str, Any]
-) -> None:
-    if not persona_store:
-        return
-    entry = PersonaEntry(
-        id=f"persona_{uuid4().hex}",
-        timestamp=datetime.now(timezone.utc),
-        entry_type="observation",
-        content=content,
-        summary=_truncate_summary(summary),
-        sentiment=None,
-        confidence=None,
-        related_process_ids=[],
-        related_goal_ids=[],
-        emotion_tags=[],
-        metadata=metadata,
-    )
-    try:
-        stored_entry = await asyncio.to_thread(persona_store.create_entry, entry)
-        await diagnostics_manager.broadcast_persona_entry(stored_entry)
-    except Exception as exc:  # noqa: BLE001
-        await diagnostics_manager.record_log(
-            "error", f"Failed to persist persona diary entry: {exc}"
-        )
-
-
 def _sanitize_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
     sanitized: Dict[str, Any] = {}
     for key, value in metadata.items():
@@ -923,13 +882,6 @@ def _sanitize_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
             continue
         sanitized[key] = value
     return sanitized
-
-
-def _truncate_summary(text: str, max_length: int = 160) -> str:
-    text = text.strip()
-    if len(text) <= max_length:
-        return text
-    return f"{text[:max_length].rstrip()}…"
 
 
 @app.get(
@@ -1167,7 +1119,8 @@ async def create_persona_entry(request: CreatePersonaEntryRequest) -> PersonaEnt
             span.set_status(StatusCode.ERROR, str(exc))
             span.record_exception(exc)
             raise HTTPException(
-                status_code=500, detail=f"Failed to create persona entry: {exc}"
+                status_code=503 if isinstance(exc, PersonaUnavailable) else 500,
+                detail=f"Failed to create persona entry: {exc}",
             ) from exc
 
 
@@ -1200,7 +1153,8 @@ async def get_persona_entries(
         )
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(
-            status_code=500, detail=f"Failed to fetch persona entries: {exc}"
+            status_code=503 if isinstance(exc, PersonaUnavailable) else 500,
+            detail=f"Failed to fetch persona entries: {exc}",
         ) from exc
 
 
@@ -1214,7 +1168,8 @@ async def get_persona_entry(entry_id: str) -> PersonaEntry:
         entry = await asyncio.to_thread(persona_store.get_entry, entry_id)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(
-            status_code=500, detail=f"Failed to fetch persona entry: {exc}"
+            status_code=503 if isinstance(exc, PersonaUnavailable) else 500,
+            detail=f"Failed to fetch persona entry: {exc}",
         ) from exc
 
     if not entry:

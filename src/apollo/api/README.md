@@ -1,10 +1,10 @@
 # Apollo HCG API
 
-REST API server for querying HCG (Hybrid Causal Graph) data from Neo4j.
+REST API server for presenting HCG (Hybrid Causal Graph) data from Sophia.
 
 ## Overview
 
-The Apollo HCG API provides read-only access to the LOGOS knowledge graph stored in Neo4j. It exposes endpoints for querying entities, states, processes, causal edges, plan history, and state history.
+The Apollo HCG API provides read-only access to the LOGOS knowledge graph through Sophia. It exposes endpoints for querying entities, states, processes, causal edges, plan history, and state history.
 
 ## Installation
 
@@ -18,17 +18,17 @@ pip install -e .
 Dependencies:
 - `fastapi>=0.104.0` - Web framework
 - `uvicorn[standard]>=0.24.0` - ASGI server
-- `neo4j>=5.0.0` - Neo4j driver
+- `requests` - HTTP client
 - `pydantic>=2.0.0` - Data validation
 
 ## Configuration
 
-Configure Neo4j connection using environment variables:
+Configure Sophia's interface using environment variables:
 
 ```bash
-export NEO4J_URI=bolt://localhost:27687
-export NEO4J_USER=neo4j
-export NEO4J_PASSWORD=neo4jtest
+export SOPHIA_HOST=localhost
+export SOPHIA_PORT=47000
+export SOPHIA_API_TOKEN=your_token
 ```
 
 ## Running the Server
@@ -59,7 +59,7 @@ The API will be available at `http://localhost:27000`
 
 **GET** `/api/hcg/health`
 
-Returns the health status of the API and Neo4j connection.
+Reports HCG availability as published by Sophia. Apollo remains running when Sophia is unavailable. The compatibility field `neo4j_connected` reflects Sophia's reported storage readiness.
 
 **Response:**
 ```json
@@ -273,7 +273,7 @@ All endpoints return appropriate HTTP status codes:
 - `200 OK` - Successful request
 - `404 Not Found` - Entity not found
 - `500 Internal Server Error` - Server error
-- `503 Service Unavailable` - Neo4j not available
+- `503 Service Unavailable` - Sophia or the requested capability is unavailable
 
 Error responses include a detail message:
 
@@ -305,7 +305,6 @@ VITE_HCG_WS_URL=ws://localhost:8765
 
 - All endpoints support pagination via `limit` and `offset`
 - Default limits are conservative for browser performance
-- Consider indexing commonly queried fields in Neo4j
 - Use entity type filtering to reduce data transfer
 - Monitor API latency via the telemetry dashboard
 
@@ -354,17 +353,16 @@ Use the REST fallback for debugging, and point the webapp at the WebSocket endpo
 
 ## Troubleshooting
 
-### Neo4j Connection Failed
+### Sophia HCG Unavailable
 
 ```
 neo4j_connected: false
 ```
 
 **Solutions:**
-1. Check Neo4j is running: `neo4j status`
-2. Verify NEO4J_URI environment variable
-3. Check credentials (user/password)
-4. Test connection: `neo4j-admin ping`
+1. Check Sophia's `/health` and authenticated `/hcg/health` endpoints.
+2. Verify `SOPHIA_HOST`, `SOPHIA_PORT` and `SOPHIA_API_TOKEN`.
+3. If Sophia reports degraded HCG readiness, investigate its infrastructure configuration.
 
 ### Import Errors
 

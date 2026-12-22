@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional, Set
 import websockets
 from websockets.legacy.server import WebSocketServerProtocol as ServerConnection
 
-from apollo.config.settings import Neo4jConfig
+from apollo.config.settings import SophiaConfig
 from apollo.data.hcg_client import HCGClient
 
 
@@ -21,7 +21,7 @@ class HCGWebSocketServer:
 
     def __init__(
         self,
-        neo4j_config: Neo4jConfig,
+        sophia_config: SophiaConfig,
         host: str = "localhost",
         port: int = 8765,
         poll_interval: float = 1.0,
@@ -29,12 +29,12 @@ class HCGWebSocketServer:
         """Initialize WebSocket server.
 
         Args:
-            neo4j_config: Neo4j configuration for HCG client
+            sophia_config: Sophia HCG interface configuration
             host: Host to bind WebSocket server
             port: Port to bind WebSocket server
             poll_interval: How often to check for updates (seconds)
         """
-        self.neo4j_config = neo4j_config
+        self.hcg_client = HCGClient(sophia_config)
         self.host = host
         self.port = port
         self.poll_interval = poll_interval
@@ -67,18 +67,19 @@ class HCGWebSocketServer:
             websocket: WebSocket client connection
         """
         try:
-            with HCGClient(self.neo4j_config) as client:
-                snapshot = client.get_graph_snapshot(limit=200)
-                message = {
-                    "type": "snapshot",
-                    "timestamp": snapshot.timestamp.isoformat(),
-                    "data": {
-                        "entities": [e.model_dump() for e in snapshot.entities],
-                        "edges": [e.model_dump() for e in snapshot.edges],
-                        "metadata": snapshot.metadata,
-                    },
-                }
-                await websocket.send(json.dumps(message, default=str))
+            snapshot = await asyncio.to_thread(
+                self.hcg_client.get_graph_snapshot, limit=200
+            )
+            message = {
+                "type": "snapshot",
+                "timestamp": snapshot.timestamp.isoformat(),
+                "data": {
+                    "entities": [e.model_dump() for e in snapshot.entities],
+                    "edges": [e.model_dump() for e in snapshot.edges],
+                    "metadata": snapshot.metadata,
+                },
+            }
+            await websocket.send(json.dumps(message, default=str))
         except Exception as e:
             error_msg = {
                 "type": "error",
@@ -102,28 +103,26 @@ class HCGWebSocketServer:
     async def check_for_updates(self) -> None:
         """Check for updates in HCG and broadcast to clients."""
         try:
-            with HCGClient(self.neo4j_config) as client:
-                # Get recent state changes
-                history = client.get_state_history(limit=10)
+            # Get recent state changes
+            history = await asyncio.to_thread(
+                self.hcg_client.get_state_history, limit=10
+            )
 
-                if history:
-                    latest_timestamp = max(h.timestamp for h in history)
+            if history:
+                latest_timestamp = max(h.timestamp for h in history)
 
-                    # If we have new updates, broadcast them
-                    if (
-                        self._last_update is None
-                        or latest_timestamp > self._last_update
-                    ):
-                        self._last_update = latest_timestamp
+                # If we have new updates, broadcast them
+                if self._last_update is None or latest_timestamp > self._last_update:
+                    self._last_update = latest_timestamp
 
-                        update = {
-                            "type": "update",
-                            "timestamp": latest_timestamp.isoformat(),
-                            "data": {
-                                "history": [h.model_dump() for h in history],
-                            },
-                        }
-                        await self.broadcast_update(update)
+                    update = {
+                        "type": "update",
+                        "timestamp": latest_timestamp.isoformat(),
+                        "data": {
+                            "history": [h.model_dump() for h in history],
+                        },
+                    }
+                    await self.broadcast_update(update)
         except Exception as e:
             error_msg = {
                 "type": "error",
@@ -203,16 +202,16 @@ class HCGWebSocketServer:
 
 
 def start_websocket_server(
-    neo4j_config: Neo4jConfig,
+    sophia_config: SophiaConfig,
     host: str = "localhost",
     port: int = 8765,
 ) -> None:
     """Start HCG WebSocket server.
 
     Args:
-        neo4j_config: Neo4j configuration
+        sophia_config: Sophia interface configuration
         host: Host to bind server
         port: Port to bind server
     """
-    server = HCGWebSocketServer(neo4j_config, host, port)
+    server = HCGWebSocketServer(sophia_config, host, port)
     server.run()

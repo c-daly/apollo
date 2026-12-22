@@ -9,7 +9,7 @@ These tests verify the fixes for critical issues identified in CODE_REVIEW.md:
 """
 
 from datetime import datetime, timezone
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
 from pydantic import ValidationError
@@ -589,14 +589,11 @@ class TestNeo4jInputValidation:
     def test_get_entity_by_id_validates_input(self, mock_hcg_client):
         """Verify get_entity_by_id validates entity_id before query."""
         from apollo.data.hcg_client import HCGClient
-        from apollo.config.settings import Neo4jConfig
+        from apollo.config.settings import SophiaConfig
 
         # Create a real client (not connected)
-        config = Neo4jConfig(uri="bolt://localhost:7687", user="neo4j", password="test")
+        config = SophiaConfig(host="localhost", port=47000, api_key="test")
         client = HCGClient(config)
-
-        # Mock the driver to avoid actual connection
-        client._driver = Mock()
 
         # Malicious input should be rejected before reaching Neo4j
         with pytest.raises((ValueError, ValidationError)):

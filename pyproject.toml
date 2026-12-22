@@ -13,7 +13,6 @@ pydantic = "^2.0.0"
 pyyaml = "^6.0"
 requests = "^2.28.0"
 rich = "^13.0.0"
-neo4j = "^5.0.0"
 websockets = "^12.0"
 fastapi = "^0.115.0"
 uvicorn = {extras = ["standard"], version = "^0.32.0"}
@@ -41,6 +40,8 @@ otel = ["opentelemetry-api", "opentelemetry-sdk", "opentelemetry-instrumentation
 graph-image = ["term-image", "networkx", "matplotlib", "pillow"]
 
 [tool.poetry.group.dev.dependencies]
+# The integration fixtures provision and inspect Sophia's test data.
+neo4j = "^5.0.0"
 pytest = "^7.0.0"
 pytest-cov = "^4.0.0"
 pytest-asyncio = "^0.21.0"
