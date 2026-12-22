@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main, develop, epic/sophia-cliste ]
   pull_request:
-    branches: [ main, develop ]
+    branches: [ main, develop, epic/sophia-cliste ]
 
 permissions:
   contents: read
@@ -148,7 +148,7 @@ jobs:
 
   playwright-e2e:
     name: Playwright E2E Tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: webapp
