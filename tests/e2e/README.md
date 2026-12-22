@@ -81,6 +81,38 @@ export MILVUS_HOST=localhost
 export MILVUS_PORT=${MILVUS_PORT:-27530}
 ```
 
+### Connected conversation verification
+
+On the already-running disposable integration stack, enable `LOGOS_E2E_CLISTE=1`
+and supply `REDIS_URL`, `LOGOS_E2E_STORE_MARKER`, `APOLLO_API_URL`, `HERMES_URL`,
+and the existing service and infrastructure configuration. The Redis marker
+must match `logos:e2e-test-marker`; the observer atomically reads context,
+generation and stage fragments. It waits for publications from both user and
+assistant stages of the same turn, including empty or failed extraction.
+Ensure Apollo's CLI host and port settings target those same services.
+
+```bash
+poetry run pytest tests/e2e/test_cli_e2e.py -k chat_continuity -v
+cd webapp
+RUN_FULL_STACK=1 LOGOS_E2E_CLISTE=1 E2E_PYTHON=/path/to/installed/python \
+  BASE_URL=http://localhost:5173 APOLLO_API_URL=http://localhost:27000 \
+  SOPHIA_URL=http://localhost:47000 npm run test:e2e -- chat-conversation.spec.ts
+```
+
+The browser test uses the existing webapp with the echo provider configured
+(`VITE_HERMES_LLM_PROVIDER=echo`). Echo tests compare actual provider output with
+the submitted history, the live completed context generation, streamed chunks,
+and persisted persona entries. They qualify delivery and conversation identity,
+not semantic recall. The base stack may publish an empty generation. Set
+`LOGOS_E2E_ML=1` to require nonempty prior context from configured ML extraction;
+any observed nonempty context is checked even without that flag. Set
+`LOGOS_E2E_CONTEXT_TIMEOUT` (seconds) for slower background processing and
+`CHROME_CHANNEL=chrome` to use an installed Chrome with the Chromium project.
+On local platforms without Playwright's video encoder, `E2E_VIDEO=off` disables
+video recording while retaining trace and screenshot settings. CI uses its
+normal video recording behavior.
+An explicit `BASE_URL` uses the existing webapp instead of starting another server.
+
 ## Legacy Components
 
 The original monolithic test flow is still available:

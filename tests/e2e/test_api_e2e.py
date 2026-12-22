@@ -65,9 +65,9 @@ class TestApolloAPIHealth:
     def test_diagnostics_endpoint(self, apollo_api_url, api_available):
         """Diagnostics endpoint should return telemetry."""
 
-        resp = httpx.get(f"{apollo_api_url}/api/diagnostics", timeout=10)
-        # May return 200 with data or 404 if not implemented
-        assert resp.status_code in [200, 404]
+        resp = httpx.get(f"{apollo_api_url}/api/diagnostics/metrics", timeout=10)
+        assert resp.status_code == 200
+        assert "last_llm_session" in resp.json()
 
 
 class TestApolloHCGAPI:
@@ -237,15 +237,18 @@ class TestCompleteWorkflow:
             plan = response.data.get("plan") or response.data
             assert isinstance(plan, (dict, list))
 
-        # Step 3: Check state reflects command was processed
-        # Note: get_state may fail due to SDK oneOf deserialization issue
-        # We test the HTTP endpoint directly elsewhere
+        # Step 3: Check state reflects command was processed.
         state_response = sophia_client.get_state()
-        # Don't fail if state retrieval has SDK issues - the plan was created
         if not state_response.success:
-            pytest.skip(
-                f"State retrieval skipped due to SDK issue: {state_response.error}"
-            )
+            error = state_response.error or ""
+            if (
+                "validation error for StateResponse\nstates\n" in error
+                and "Input should be a valid list" in error
+            ):
+                pytest.skip(
+                    "Sophia GET /state returns the legacy current-state object; Foundry StateResponse requires a states list"
+                )
+            pytest.fail(f"State retrieval failed: {error}")
 
     @pytest.mark.slow
     def test_persona_entry_to_retrieval(

@@ -26,7 +26,7 @@ def mock_config():
     config = Mock(spec=ApolloConfig)
     config.sophia = Mock(host="localhost", port=8000, timeout=30.0)
     config.hermes = Mock(host="localhost", port=8002, timeout=30.0)
-    config.persona_api = Mock(base_url="http://localhost:8001/api")
+    config.persona_api = Mock(host="localhost", port=8001)
     return config
 
 
@@ -101,7 +101,39 @@ class TestCLIUsesSDKClients:
             # Verify SDK clients were instantiated
             sophia_constructor.assert_called_once()
             hermes_constructor.assert_called_once()
-            persona_constructor.assert_called_once()
+            persona_constructor.assert_called_once_with(
+                mock_config.persona_api, apollo_api=True
+            )
+
+    @pytest.mark.parametrize(
+        "host",
+        ["localhost", "http://localhost:8000/", "127.0.0.1", "http://[::1]:8000/"],
+    )
+    def test_cli_keeps_direct_sophia_persona_endpoint(
+        self,
+        cli_runner,
+        mock_config,
+        mock_sophia_client,
+        mock_hermes_client,
+        mock_persona_client,
+        host,
+    ):
+        """An explicit persona address matching Sophia keeps the legacy path."""
+        mock_config.persona_api.host = host
+        mock_config.persona_api.port = 8000
+        with (
+            patch("apollo.cli.main.ApolloConfig.load", return_value=mock_config),
+            patch("apollo.cli.main.SophiaClient", return_value=mock_sophia_client),
+            patch("apollo.cli.main.HermesClient", return_value=mock_hermes_client),
+            patch(
+                "apollo.cli.main.PersonaClient", return_value=mock_persona_client
+            ) as persona_constructor,
+        ):
+            result = cli_runner.invoke(cli, ["status"])
+            assert result.exit_code == 0
+            persona_constructor.assert_called_once_with(
+                mock_config.persona_api, apollo_api=False
+            )
 
     def test_status_command_uses_sophia_client(
         self,
@@ -203,7 +235,9 @@ def chat_clients(monkeypatch, mock_config, mock_hermes_client, mock_persona_clie
     monkeypatch.setattr("apollo.cli.main.ApolloConfig.load", lambda: mock_config)
     monkeypatch.setattr("apollo.cli.main.SophiaClient", Mock())
     monkeypatch.setattr("apollo.cli.main.HermesClient", lambda _: mock_hermes_client)
-    monkeypatch.setattr("apollo.cli.main.PersonaClient", lambda _: mock_persona_client)
+    monkeypatch.setattr(
+        "apollo.cli.main.PersonaClient", lambda _, **kwargs: mock_persona_client
+    )
     monkeypatch.setattr("apollo.cli.main.requests.post", telemetry_post)
     return mock_hermes_client, mock_persona_client, telemetry_post
 
@@ -359,7 +393,7 @@ class TestCLIConfigLoading:
             mock_load.return_value = Mock(
                 sophia=Mock(host="localhost", port=8000, timeout=30.0),
                 hermes=Mock(host="localhost", port=8002, timeout=30.0),
-                persona_api=Mock(base_url="http://localhost:8001/api"),
+                persona_api=Mock(host="localhost", port=8001),
             )
 
             _result = cli_runner.invoke(cli, ["status"])
