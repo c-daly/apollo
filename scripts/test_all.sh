@@ -222,6 +222,7 @@ if [[ "$RUN_INTEGRATION" == "true" ]]; then
     export NEO4J_PASSWORD="${NEO4J_PASSWORD:-logosdev}"
     export SOPHIA_HOST="localhost"
     export SOPHIA_PORT="${SOPHIA_PORT:-47000}"
+    export SOPHIA_API_KEY="${SOPHIA_API_KEY:-test-token-for-sophia}"
     
     if poetry run pytest tests/integration/ "${PYTEST_ARGS[@]}"; then
         log_success "Integration tests passed"

@@ -137,6 +137,7 @@ function run_test() {
     
     # Run pytest directly on host (aligned with other LOGOS repos)
     export APOLLO_API_PORT="${APOLLO_TEST_API_PORT:-${APOLLO_API_PORT:-27000}}"
+    export SOPHIA_API_KEY="${SOPHIA_API_KEY:-test-token-for-sophia}"
     export NEO4J_URI="bolt://localhost:${NEO4J_BOLT_PORT}"
     export NEO4J_USER="${NEO4J_USER:-neo4j}"
     export NEO4J_PASSWORD="${NEO4J_PASSWORD:-logosdev}"

@@ -79,6 +79,7 @@ export_test_stack_env() {
     export NEO4J_PASSWORD="${NEO4J_PASSWORD:-logosdev}"
     export SOPHIA_HOST="${SOPHIA_HOST:-localhost}"
     export SOPHIA_PORT="${SOPHIA_PORT:-${LOGOS_SOPHIA_API_PORT:-47000}}"
+    export SOPHIA_API_KEY="${SOPHIA_API_KEY:-test-token-for-sophia}"
     export MILVUS_HOST="${MILVUS_HOST:-localhost}"
     export MILVUS_PORT="${APOLLO_TEST_MILVUS_PORT:-${MILVUS_PORT:-27530}}"
     export MILVUS_METRICS_PORT="${APOLLO_TEST_MILVUS_METRICS_PORT:-${MILVUS_METRICS_PORT:-27091}}"

@@ -457,6 +457,7 @@ cmd_run() {
     export NEO4J_PASSWORD
     export SOPHIA_HOST="localhost"
     export SOPHIA_PORT="${SOPHIA_PORT:-47000}"  # Real Sophia service port (tests skip if unavailable)
+    export SOPHIA_API_KEY="${SOPHIA_API_KEY:-test-token-for-sophia}"
     export RUN_INTEGRATION_TESTS=1
     
     cd "$APOLLO_ROOT"
