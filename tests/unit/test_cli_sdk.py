@@ -1,6 +1,7 @@
 """Tests for CLI SDK refactoring - verifies CLI uses SDK clients."""
 
 from unittest.mock import Mock, patch
+from uuid import UUID
 
 import pytest
 from click.testing import CliRunner
@@ -10,6 +11,7 @@ from apollo.client.sophia_client import SophiaClient, SophiaResponse
 from apollo.client.hermes_client import HermesClient, HermesResponse
 from apollo.client.persona_client import PersonaClient
 from apollo.config.settings import ApolloConfig
+from apollo.sdk import ServiceResponse
 
 
 @pytest.fixture
@@ -168,6 +170,126 @@ class TestCLIUsesSDKClients:
             # Verify no direct requests were made
             mock_get.assert_not_called()
             mock_post.assert_not_called()
+
+
+@pytest.fixture
+def chat_clients(monkeypatch, mock_config, mock_hermes_client, mock_persona_client):
+    """Mock network boundaries for successive chat commands."""
+    mock_config.hermes.provider = "echo"
+    mock_config.hermes.model = "default"
+    mock_config.hermes.temperature = 0.5
+    mock_config.hermes.max_tokens = 100
+    mock_config.hermes.system_prompt = None
+    mock_config.persona_api.host = "localhost"
+    mock_config.persona_api.port = 8082
+    mock_config.persona_api.api_key = None
+    mock_config.persona_api.timeout = 30
+
+    mock_hermes_client.llm_generate.return_value = HermesResponse(
+        success=True,
+        data={
+            "id": "reply-1",
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "choices": [{"message": {"content": " \tReply\nwith  spaces 🐦 "}}],
+        },
+    )
+    mock_persona_client.list_entries.return_value = ServiceResponse(
+        success=True,
+        data=[{"id": "entry-1", "entry_type": "observation", "content": "Prior fact"}],
+    )
+    mock_persona_client.create_entry.return_value = ServiceResponse(success=True)
+    telemetry_post = Mock()
+    monkeypatch.setattr("apollo.cli.main.ApolloConfig.load", lambda: mock_config)
+    monkeypatch.setattr("apollo.cli.main.SophiaClient", Mock())
+    monkeypatch.setattr("apollo.cli.main.HermesClient", lambda _: mock_hermes_client)
+    monkeypatch.setattr("apollo.cli.main.PersonaClient", lambda _: mock_persona_client)
+    monkeypatch.setattr("apollo.cli.main.requests.post", telemetry_post)
+    return mock_hermes_client, mock_persona_client, telemetry_post
+
+
+def test_chat_reuses_explicit_conversation_identity(cli_runner, chat_clients):
+    hermes, persona, telemetry_post = chat_clients
+    for prompt in ("First turn", "Follow-up"):
+        result = cli_runner.invoke(
+            cli,
+            [
+                "chat",
+                prompt,
+                "--conversation-id",
+                " research-session ",
+                "--provider",
+                "openai",
+                "--model",
+                "gpt-4o-mini",
+                "--temperature",
+                "0.2",
+                "--max-tokens",
+                "300",
+                "--system",
+                "Custom instructions",
+            ],
+        )
+        assert result.exit_code == 0, result.exception
+
+    assert hermes.llm_generate.call_count == 2
+    for call, persona_call, telemetry_call, prompt in zip(
+        hermes.llm_generate.call_args_list,
+        persona.create_entry.call_args_list,
+        telemetry_post.call_args_list,
+        ("First turn", "Follow-up"),
+        strict=True,
+    ):
+        request = call.args[0]
+        assert request.provider == "openai"
+        assert request.model == "gpt-4o-mini"
+        assert request.temperature == 0.2
+        assert request.max_tokens == 300
+        assert request.messages[0].content.startswith("Custom instructions")
+        assert "Prior fact" in request.messages[0].content
+        assert request.messages[1].content == prompt
+        assert request.metadata["conversation_id"] == "research-session"
+        assert request.metadata["session_id"] == "research-session"
+        assert request.metadata["surface"] == "apollo-cli.chat"
+        assert request.metadata["cli_version"] == "0.1.0"
+        assert request.metadata["persona_context_used"] is True
+        assert request.metadata["persona_entry_ids"] == ["entry-1"]
+        assert persona_call.kwargs["content"] == " \tReply\nwith  spaces 🐦 "
+        assert telemetry_call.args[0].endswith("/api/diagnostics/llm")
+        for key, value in request.metadata.items():
+            assert persona_call.kwargs["metadata"][key] == value
+            assert telemetry_call.kwargs["json"]["metadata"][key] == value
+
+
+def test_chat_default_invocations_are_isolated(cli_runner, chat_clients):
+    hermes, persona, _ = chat_clients
+    for _ in range(2):
+        result = cli_runner.invoke(cli, ["chat", "Hello", "--no-persona"])
+        assert result.exit_code == 0, result.exception
+
+    metadata = [call.args[0].metadata for call in hermes.llm_generate.call_args_list]
+    assert len(metadata) == 2
+    for item in metadata:
+        assert UUID(item["conversation_id"]).version == 4
+        assert item["session_id"] == item["conversation_id"]
+        assert item["persona_context_used"] is False
+    assert metadata[0]["conversation_id"] != metadata[1]["conversation_id"]
+    persona.list_entries.assert_not_called()
+
+
+@pytest.mark.parametrize("conversation_id", ["", " \t "])
+def test_chat_rejects_empty_conversation_id(cli_runner, chat_clients, conversation_id):
+    hermes, persona, telemetry_post = chat_clients
+    result = cli_runner.invoke(
+        cli, ["chat", "Hello", "--conversation-id", conversation_id]
+    )
+    assert result.exit_code == 2
+    assert "--conversation-id" in result.output
+    assert "must not be empty" in result.output
+    hermes.llm_generate.assert_not_called()
+    persona.list_entries.assert_not_called()
+    persona.create_entry.assert_not_called()
+    telemetry_post.assert_not_called()
 
 
 class TestCLIErrorHandling:

@@ -3,6 +3,7 @@
 from collections import Counter
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import time
+from uuid import uuid4
 
 import click
 import requests
@@ -538,6 +539,10 @@ def embed(ctx: click.Context, text: Optional[str], model: str) -> None:
 
 @cli.command()
 @click.argument("prompt", required=False)
+@click.option(
+    "--conversation-id",
+    help="Reuse an explicit conversation ID (default: a new conversation per invocation)",
+)
 @click.option("--provider", help="Override Hermes provider for this request")
 @click.option(
     "--model",
@@ -575,6 +580,7 @@ def embed(ctx: click.Context, text: Optional[str], model: str) -> None:
 def chat(
     ctx: click.Context,
     prompt: Optional[str],
+    conversation_id: Optional[str],
     provider: Optional[str],
     model_override: Optional[str],
     temperature: Optional[float],
@@ -584,6 +590,15 @@ def chat(
     no_persona: bool,
 ) -> None:
     """Send a conversational query through Hermes' LLM gateway."""
+    if conversation_id is None:
+        conversation_id = str(uuid4())
+    else:
+        conversation_id = conversation_id.strip()
+        if not conversation_id:
+            raise click.BadParameter(
+                "must not be empty", param_hint="--conversation-id"
+            )
+
     with cli_tracer.start_as_current_span("apollo.cli.chat") as span:
         if not prompt:
             prompt = click.prompt("Enter your prompt")
@@ -637,6 +652,8 @@ def chat(
                 {
                     "surface": "apollo-cli.chat",
                     "cli_version": "0.1.0",
+                    "conversation_id": conversation_id,
+                    "session_id": conversation_id,
                     **persona_metadata,
                 }
             ),

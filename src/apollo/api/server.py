@@ -768,9 +768,7 @@ async def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
 
                 llm_payload = hermes_response.data
                 content = _extract_completion_text(llm_payload)
-                accumulated = ""
                 for chunk in _chunk_text(content):
-                    accumulated += chunk
                     yield _sse_event({"type": "chunk", "content": chunk})
 
                 usage = llm_payload.get("usage") or {}
@@ -796,8 +794,8 @@ async def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
                 }
                 latest_user_message = _latest_user_message(request.messages)
                 await _persist_persona_entry_from_chat(
-                    content=accumulated,
-                    summary=latest_user_message or accumulated,
+                    content=content,
+                    summary=latest_user_message or content,
                     metadata=persona_metadata,
                 )
 
@@ -813,7 +811,7 @@ async def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
                 yield _sse_event(
                     {
                         "type": "end",
-                        "content": accumulated,
+                        "content": content,
                         "usage": usage,
                     }
                 )
@@ -852,20 +850,8 @@ def _build_llm_request(
 
 
 def _chunk_text(content: str, chunk_size: int = 200) -> List[str]:
-    if not content:
-        return []
-    chunks: List[str] = []
-    buffer = ""
-    for token in content.split(" "):
-        candidate = f"{buffer} {token}".strip()
-        if len(candidate) > chunk_size and buffer:
-            chunks.append(buffer)
-            buffer = token
-        else:
-            buffer = candidate
-    if buffer:
-        chunks.append(buffer)
-    return chunks
+    """Preserve the exact completion when Apollo concatenates the streamed chunks."""
+    return [content[i : i + chunk_size] for i in range(0, len(content), chunk_size)]
 
 
 def _extract_completion_text(llm_payload: Dict[str, Any]) -> str:
