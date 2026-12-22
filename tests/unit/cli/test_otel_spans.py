@@ -1,12 +1,19 @@
 """Tests for OpenTelemetry span creation in Apollo CLI commands."""
 
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import Mock, patch
 
 import pytest
 from click.testing import CliRunner
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+from apollo.config.settings import (
+    ApolloConfig,
+    HermesConfig,
+    PersonaApiConfig,
+    SophiaConfig,
+)
 
 
 @pytest.fixture()
@@ -53,12 +60,16 @@ def mock_sophia_client():
 @pytest.fixture()
 def mock_cli_context(mock_sophia_client):
     """Patch CLI context setup to avoid real service connections."""
-    mock_config = MagicMock()
+    config = ApolloConfig(
+        sophia=SophiaConfig(host="localhost", port=47000),
+        hermes=HermesConfig(host="localhost", port=17000),
+        persona_api=PersonaApiConfig(host="localhost", port=27000),
+    )
     mock_hermes = Mock()
     mock_persona = Mock()
 
     with patch("apollo.cli.main.ApolloConfig") as MockConfig:
-        MockConfig.load.return_value = mock_config
+        MockConfig.load.return_value = config
         with patch("apollo.cli.main.SophiaClient", return_value=mock_sophia_client):
             with patch("apollo.cli.main.HermesClient", return_value=mock_hermes):
                 with patch("apollo.cli.main.PersonaClient", return_value=mock_persona):
