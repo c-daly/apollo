@@ -8,7 +8,7 @@ import requests
 
 from apollo.config.settings import SophiaConfig
 from apollo.data.models import PersonaEntry
-from apollo.data.persona_store import PersonaDiaryStore, PersonaUnavailable
+from apollo.data.persona_store import PersonaApiError, PersonaDiaryStore
 
 STAMP = "2026-06-01T12:00:00+00:00"
 
@@ -92,5 +92,25 @@ def test_get_missing_entry(request, store):
 @patch("apollo.client.persona_client.requests.request")
 def test_offline_sophia_is_reported(request, store):
     request.side_effect = requests.ConnectionError("offline")
-    with pytest.raises(PersonaUnavailable):
+    with pytest.raises(PersonaApiError) as caught:
         store.list_entries()
+    assert caught.value.status_code == 503
+
+
+@patch("apollo.client.persona_client.requests.request")
+def test_validation_failure_preserves_upstream_status(request, store):
+    reply = response(None)
+    reply.status_code = 422
+    reply.text = "invalid entry type"
+    reply.raise_for_status.side_effect = requests.HTTPError(response=reply)
+    request.return_value = reply
+    with pytest.raises(PersonaApiError) as caught:
+        store.create_entry(
+            PersonaEntry(
+                id="local-proposal",
+                timestamp=datetime.now(timezone.utc),
+                entry_type="invalid",
+                content="Annotation",
+            )
+        )
+    assert caught.value.status_code == 422

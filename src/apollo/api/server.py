@@ -43,7 +43,7 @@ from apollo.client.hermes_client import HermesClient
 from apollo.client.hcg_query_client import HCGQueryError
 from apollo.config.settings import ApolloConfig
 from apollo.data.hcg_client import HCGClient, validate_entity_id
-from apollo.data.persona_store import PersonaDiaryStore, PersonaUnavailable
+from apollo.data.persona_store import PersonaApiError, PersonaDiaryStore
 from apollo.data.models import (
     Entity,
     State,
@@ -171,6 +171,19 @@ class DiagnosticsManager:
         )
         self._connections: Dict[str, WebSocketConnection] = {}
         self._lock = asyncio.Lock()
+        self._hcg_probes: Deque[tuple[float, bool]] = deque()
+
+    def record_hcg_probe(self, healthy: bool) -> float:
+        """Calculate the success rate of completed probes in the last minute."""
+        now = time.monotonic()
+        self._hcg_probes.append((now, healthy))
+        while self._hcg_probes[0][0] <= now - 60:
+            self._hcg_probes.popleft()
+        return (
+            100.0
+            * sum(success for _, success in self._hcg_probes)
+            / len(self._hcg_probes)
+        )
 
     def get_logs(self, limit: int = 50) -> List[DiagnosticLogEntry]:
         return list(self._logs)[:limit]
@@ -347,8 +360,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     async def telemetry_poller() -> None:
         consecutive_failures = 0
-        attempts = 0
-        successes = 0
 
         while True:
             if not hcg_client:
@@ -362,15 +373,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     datetime.now(timezone.utc) - start
                 ).total_seconds() * 1000.0
 
-                attempts += 1
-                successes += int(health)
+                success_rate = diagnostics_manager.record_hcg_probe(health)
                 active_plans = diagnostics_manager.get_telemetry().active_plans
                 if health:
                     processes = await asyncio.to_thread(
                         hcg_client.get_processes, "running", 500, 0
                     )
                     active_plans = sum(1 for p in processes if p.status == "running")
-                success_rate = 100.0 * successes / attempts
 
                 await diagnostics_manager.update_telemetry(
                     api_latency_ms=latency_ms,
@@ -1119,7 +1128,9 @@ async def create_persona_entry(request: CreatePersonaEntryRequest) -> PersonaEnt
             span.set_status(StatusCode.ERROR, str(exc))
             span.record_exception(exc)
             raise HTTPException(
-                status_code=503 if isinstance(exc, PersonaUnavailable) else 500,
+                status_code=exc.status_code
+                if isinstance(exc, PersonaApiError)
+                else 500,
                 detail=f"Failed to create persona entry: {exc}",
             ) from exc
 
@@ -1153,7 +1164,7 @@ async def get_persona_entries(
         )
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(
-            status_code=503 if isinstance(exc, PersonaUnavailable) else 500,
+            status_code=exc.status_code if isinstance(exc, PersonaApiError) else 500,
             detail=f"Failed to fetch persona entries: {exc}",
         ) from exc
 
@@ -1168,7 +1179,7 @@ async def get_persona_entry(entry_id: str) -> PersonaEntry:
         entry = await asyncio.to_thread(persona_store.get_entry, entry_id)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(
-            status_code=503 if isinstance(exc, PersonaUnavailable) else 500,
+            status_code=exc.status_code if isinstance(exc, PersonaApiError) else 500,
             detail=f"Failed to fetch persona entry: {exc}",
         ) from exc
 

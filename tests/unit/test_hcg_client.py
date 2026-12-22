@@ -135,6 +135,36 @@ def test_graph_snapshot_preserves_data(get, client):
 
 
 @patch("apollo.client.hcg_query_client.requests.get")
+def test_multi_type_snapshot_uses_one_edge_batch(get, client):
+    get.side_effect = [
+        response(
+            {"entities": [node("n1", "concept")], "edges": [], "timestamp": STAMP}
+        ),
+        response({"entities": [node("n2", "entity")], "edges": [], "timestamp": STAMP}),
+        response([edge("e1", "n1", "n2"), edge("outside", "n1", "other")]),
+    ]
+    snapshot = client.get_graph_snapshot(["concept", "entity"], limit=20)
+    assert [item.id for item in snapshot.edges] == ["e1"]
+    assert get.call_count == 3
+
+
+@patch("apollo.client.hcg_query_client.requests.get")
+def test_multi_type_snapshot_handles_saturated_edge_batch(get, client):
+    get.side_effect = [
+        response(
+            {"entities": [node("n1", "concept")], "edges": [], "timestamp": STAMP}
+        ),
+        response({"entities": [node("n2", "entity")], "edges": [], "timestamp": STAMP}),
+        response([edge("outside", "other", "elsewhere")] * 10000),
+        response([edge("cross-type", "n1", "n2")]),
+        response([]),
+    ]
+    snapshot = client.get_graph_snapshot(["concept", "entity"], limit=10)
+    assert [item.id for item in snapshot.edges] == ["cross-type"]
+    assert get.call_count == 5
+
+
+@patch("apollo.client.hcg_query_client.requests.get")
 def test_connection_failure_is_explicit(get, client):
     get.side_effect = requests.ConnectionError("offline")
     with pytest.raises(HCGQueryError) as caught:

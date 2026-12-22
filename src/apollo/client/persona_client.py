@@ -107,20 +107,20 @@ class PersonaClient:
             data = response.json() if response.content else None
             return ServiceResponse(success=True, data=data)
         except requests.exceptions.HTTPError as exc:
-            if (
-                missing_is_none
-                and exc.response is not None
-                and exc.response.status_code == 404
-            ):
+            status_code = exc.response.status_code if exc.response is not None else 502
+            if missing_is_none and status_code == 404:
                 return ServiceResponse(success=True, data=None)
+            detail = exc.response.text if exc.response is not None else str(exc)
             return ServiceResponse(
                 success=False,
-                error=f"Persona API error while {action}: {exc.response.text or exc}",
+                error=f"Persona API error while {action}: {detail or exc}",
+                status_code=status_code,
             )
         except requests.exceptions.RequestException as exc:
             return ServiceResponse(
                 success=False,
                 error=f"Cannot reach persona API at {self.base_url} while {action}: {exc}",
+                status_code=503,
             )
 
 

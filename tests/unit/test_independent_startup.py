@@ -9,6 +9,16 @@ from neo4j import GraphDatabase
 from apollo.api import server
 
 
+def test_health_probe_success_rate_expires_old_results(monkeypatch):
+    manager = server.DiagnosticsManager()
+    times = iter([0.0, 1.0, 61.0, 62.0])
+    monkeypatch.setattr(server, "time", Mock(monotonic=lambda: next(times)))
+    assert manager.record_hcg_probe(True) == 100.0
+    assert manager.record_hcg_probe(True) == 100.0
+    assert manager.record_hcg_probe(False) == 0.0
+    assert manager.record_hcg_probe(True) == 50.0
+
+
 def test_startup_and_recovery_without_database_access(monkeypatch):
     monkeypatch.setattr(server, "_OTEL_AVAILABLE", False)
     monkeypatch.setenv("SOPHIA_HOST", "sophia.invalid")

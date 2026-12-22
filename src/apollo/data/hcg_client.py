@@ -229,12 +229,21 @@ class HCGClient(HCGQueryClient):
                 )
             entities = list(selected.values())[:limit]
             ids = {node.id for node in entities}
-            edges_by_id: Dict[str, CausalEdge] = {}
-            for node in entities:
-                for edge in self.list_nodes("edges", source_id=node.id, limit=10000):
-                    if edge["target_id"] in ids:
-                        edges_by_id[edge["id"]] = _edge(edge)
-            edges = list(edges_by_id.values())
+            # One bounded edge query is enough for the common case. If Sophia
+            # returns the endpoint's maximum, query the selected sources to
+            # avoid dropping cross-type edges outside the global result.
+            raw_edges = self.list_nodes("edges", limit=10000)
+            if len(raw_edges) == 10000:
+                raw_edges = [
+                    edge
+                    for node in entities
+                    for edge in self.list_nodes("edges", source_id=node.id, limit=10000)
+                ]
+            edges = [
+                _edge(edge)
+                for edge in raw_edges
+                if edge["source_id"] in ids and edge["target_id"] in ids
+            ]
             timestamp = datetime.now(timezone.utc)
         else:
             result = self.snapshot(limit, entity_types[0] if entity_types else None)

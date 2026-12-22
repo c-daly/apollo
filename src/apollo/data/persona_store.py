@@ -8,13 +8,20 @@ from apollo.data.models import PersonaEntry
 from apollo.sdk import ServiceResponse
 
 
-class PersonaUnavailable(Exception):
+class PersonaApiError(Exception):
     """An entry operation could not be completed through Sophia."""
+
+    def __init__(self, message: str, status_code: int = 502) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def _require_response(response: ServiceResponse) -> object:
     if not response.success:
-        raise PersonaUnavailable(response.error or "Persona capability unavailable")
+        raise PersonaApiError(
+            response.error or "Persona capability unavailable",
+            status_code=response.status_code or 503,
+        )
     return response.data
 
 
@@ -42,7 +49,7 @@ class PersonaDiaryStore:
         )
         result = _require_response(response)
         if not isinstance(result, dict):
-            raise PersonaUnavailable("Unexpected response to persona entry creation")
+            raise PersonaApiError("Unexpected response to persona entry creation")
         return PersonaEntry.model_validate(
             {
                 **entry.model_dump(),
@@ -77,7 +84,7 @@ class PersonaDiaryStore:
             if not isinstance(result, dict) or not isinstance(
                 result.get("entries"), list
             ):
-                raise PersonaUnavailable("Unexpected response to persona entry listing")
+                raise PersonaApiError("Unexpected response to persona entry listing")
             page = result["entries"]
             entries.extend(_entry(item) for item in page)
             if len(page) < page_limit:
@@ -89,5 +96,5 @@ class PersonaDiaryStore:
         if result is None:
             return None
         if not isinstance(result, dict):
-            raise PersonaUnavailable("Unexpected response to persona entry retrieval")
+            raise PersonaApiError("Unexpected response to persona entry retrieval")
         return _entry(result)
