@@ -54,8 +54,14 @@ endpoints exposed by `apollo-api`. Those routes now persist entries via
 `PersonaDiaryStore` into Neo4j, emit diagnostics events, and serve filtered
 results back to the CLI/webapp. The client continues to return `ServiceResponse`
 objects so consumers handle success/error uniformly with the Sophia/Hermes
-clients, and it reads connection details from the `persona_api` block in
-`config.yaml`.
+clients, and it reads connection details from `PersonaApiConfig`.
+
+The CLI selects the Apollo `/api/persona/entries` route by default. When the
+configured persona base URL matches the configured Sophia base URL, the CLI
+continues to use Sophia's `/persona/entries` route.
+Direct `PersonaClient(config)` callers retain the path relative to their supplied
+base URL, including Sophia's `/persona/entries` endpoint and explicit `/api`
+base URLs.
 
 ## TypeScript (Web) Clients
 

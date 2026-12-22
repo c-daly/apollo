@@ -20,8 +20,8 @@ const __dirname = dirname(__filename);
  *   3. Screenshots saved to logs/p2-verification/
  * 
  * Prerequisites:
- *   - Hermes running on localhost:8080
- *   - Apollo API running on localhost:8082
+ *   - Hermes running on localhost:17000
+ *   - Apollo API running on localhost:27000
  *   - Apollo webapp running on localhost:5173 (or 3000)
  * 
  * CI Behavior:
@@ -43,8 +43,8 @@ const __dirname = dirname(__filename);
 // SKIP CONDITION: Require RUN_FULL_STACK=1 to run these tests
 // -----------------------------------------------------------------------------
 // These tests connect to:
-//   - Hermes API (localhost:8080) 
-//   - Apollo API (localhost:8082)
+//   - Hermes API (localhost:17000)
+//   - Apollo API (localhost:27000)
 //   - Apollo webapp (localhost:3000 or 5173)
 // 
 // Without all services running, the tests fail with "Connection refused".
@@ -57,9 +57,9 @@ test.skip(!FULL_STACK_AVAILABLE, 'Skipping phase2-verification tests - requires 
 const EVIDENCE_DIR = path.join(__dirname, '../../docs/evidence');
 
 // Service URLs
-const HERMES_URL = process.env.HERMES_URL || 'http://localhost:8080';
-const APOLLO_URL = process.env.BASE_URL || 'http://localhost:3000';
-const APOLLO_API_URL = process.env.APOLLO_API_URL || 'http://localhost:8082';
+const HERMES_URL = process.env.HERMES_URL || 'http://localhost:17000';
+const APOLLO_URL = process.env.BASE_URL || 'http://localhost:5173';
+const APOLLO_API_URL = process.env.APOLLO_API_URL || 'http://localhost:27000';
 
 test.describe('P2-M1: Services Online', () => {
   test.beforeAll(() => {

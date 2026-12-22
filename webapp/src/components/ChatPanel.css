@@ -69,6 +69,8 @@
 
 .message-content {
   line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .typing-indicator {
