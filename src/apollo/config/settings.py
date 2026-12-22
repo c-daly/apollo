@@ -103,11 +103,11 @@ class HermesConfig(BaseModel):
 
 
 class PersonaApiConfig(BaseModel):
-    """Configuration for Sophia persona diary API."""
+    """Connection settings for persona diary and diagnostics APIs."""
 
     host: str = Field(
         default_factory=lambda: _get_client_host("APOLLO_HOST", "localhost"),
-        description="Persona API host (typically the Sophia service host)",
+        description="Persona API host (Apollo by default)",
     )
     port: int = Field(
         default_factory=lambda: int(

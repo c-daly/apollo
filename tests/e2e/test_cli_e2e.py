@@ -7,10 +7,21 @@ Uses Click's CliRunner for CLI testing.
 Based on logos/tests/e2e patterns.
 """
 
+import os
+from urllib.parse import urlsplit
+
 import pytest
 from click.testing import CliRunner
 
 from apollo.cli.main import cli
+from apollo.config.settings import ApolloConfig
+from apollo.sdk import _normalize_base_url
+from tests.e2e.conversation_context import (
+    read_context,
+    verified_redis,
+    verify_graph_marker,
+    wait_for_context,
+)
 
 
 pytestmark = pytest.mark.e2e
@@ -175,15 +186,196 @@ class TestCLIEmbed:
     """Test the 'embed' CLI command for text embeddings."""
 
     @pytest.mark.requires_milvus
-    def test_embed_command(self, cli_runner):
+    def test_embed_command(self, cli_runner, http_client, record_property):
         """Embed command should generate embeddings."""
-        result = cli_runner.invoke(cli, ["embed", "test text for embedding"])
-        # Embedding service must be available for integration tests
-        assert "not available" not in result.output.lower(), (
-            "Embedding service not available. Start the test stack: "
-            "./scripts/test_stack.sh up"
-        )
+        prompt = "test text for embedding"
+        result = cli_runner.invoke(cli, ["embed", prompt])
         assert result.exit_code == 0, f"embed failed: {result.output}"
+        provider = os.getenv("EMBEDDING_PROVIDER") or (
+            "openai"
+            if os.getenv("HERMES_LLM_API_KEY") or os.getenv("OPENAI_API_KEY")
+            else "sentence-transformers"
+        )
+        if (
+            os.getenv("LOGOS_E2E_ML") != "1"
+            and provider.strip().lower() == "sentence-transformers"
+        ):
+            hermes = ApolloConfig.load().hermes
+            base_url = _normalize_base_url(hermes.host, hermes.port)
+            health = http_client.get(f"{base_url}/health")
+            health.raise_for_status()
+            status = health.json()
+            assert status["service"] == "hermes"
+            if status["capabilities"]["embeddings"] == "unavailable":
+                # The deliberately lightweight launcher excludes the local model.
+                # Hermes reports a generic HTTP 500 for this unavailable model.
+                # Check the error at its actual endpoint and through the CLI.
+                headers = (
+                    {"Authorization": f"Bearer {hermes.api_key}"}
+                    if hermes.api_key
+                    else {}
+                )
+                unavailable = http_client.post(
+                    f"{base_url}/embed_text",
+                    json={"text": prompt, "model": "default"},
+                    headers=headers,
+                )
+                assert unavailable.status_code == 500, unavailable.text
+                assert unavailable.json() == {"detail": "Internal server error"}
+                expected = f"Error: Hermes API error while generating embeddings: {unavailable.text}"
+                assert " ".join(expected.split()) in " ".join(
+                    result.output.split()
+                ), result.output
+                assert "Embedding generated successfully" not in result.output
+                record_property("embedding_capability", "unavailable in base profile")
+                return
+        assert "Embedding generated successfully" in result.output, result.output
+
+
+@pytest.mark.skipif(
+    os.getenv("LOGOS_E2E_CLISTE") != "1",
+    reason="Requires the correlated conversation stack (LOGOS_E2E_CLISTE=1)",
+)
+@pytest.mark.requires_sophia
+def test_chat_continuity_and_isolated_default_conversations(
+    cli_runner, unique_id, http_client, record_property
+):
+    """Observe actual echo-provider context through ordinary CLI invocations."""
+    apollo_url = os.environ["APOLLO_API_URL"].rstrip("/")
+    hermes_url = os.environ["HERMES_URL"].rstrip("/")
+    warm_required = os.getenv("LOGOS_E2E_ML") == "1"
+
+    def address(url):
+        parsed = urlsplit(url)
+        host = (
+            "loopback"
+            if parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+            else parsed.hostname
+        )
+        return parsed.scheme, host, parsed.port, parsed.path.rstrip("/")
+
+    config = ApolloConfig.load()
+    assert address(
+        _normalize_base_url(config.hermes.host, config.hermes.port)
+    ) == address(hermes_url)
+    assert address(
+        _normalize_base_url(
+            config.persona_api.host, config.persona_api.port
+        ).removesuffix("/api")
+    ) == address(apollo_url)
+    system = "Connected CLI chat verification."
+    explicit_id = f"cli-{unique_id}"
+    model = os.getenv("LOGOS_E2E_CHAT_MODEL")
+
+    def invoke(prompt, conversation_id=None):
+        args = [
+            "chat",
+            prompt,
+            "--provider",
+            "echo",
+            "--no-persona",
+            "--system",
+            system,
+        ]
+        if model:
+            args += ["--model", model]
+        if conversation_id:
+            args += ["--conversation-id", conversation_id]
+        result = cli_runner.invoke(cli, args)
+        assert result.exit_code == 0, result.output
+        assert "Hermes Response" in result.output, result.output
+        assert "Failed to log persona entry" not in result.output, result.output
+        response = http_client.get(
+            f"{apollo_url}/api/persona/entries", params={"limit": 100}
+        )
+        response.raise_for_status()
+        matching = [
+            entry
+            for entry in response.json()
+            if entry["metadata"].get("prompt") == prompt
+            and entry["metadata"].get("surface") == "apollo-cli.chat"
+        ]
+        assert len(matching) == 1, f"Expected one backend persona record for {prompt!r}"
+        entry = matching[0]
+        metadata = entry["metadata"]
+        assert metadata["conversation_id"] == metadata["session_id"]
+        assert metadata["hermes_provider"] == "echo"
+        assert metadata["persona_context_used"] is False
+        if model:
+            assert metadata["hermes_model"] == model
+        return entry
+
+    def cold_reply(prompt):
+        return f"[echo] system: {system}\nuser: {prompt}"
+
+    with verified_redis() as store:
+        verify_graph_marker()
+        assert read_context(store, explicit_id) == {
+            "generation": None,
+            "items": [],
+            "complete": False,
+        }
+        first_prompt = f"Maya left a red  notebook in Bristol. Reference {unique_id}."
+        first = invoke(first_prompt, explicit_id)
+        assert first["metadata"]["conversation_id"] == explicit_id
+        assert first["content"] == cold_reply(first_prompt)
+        previous = wait_for_context(store, explicit_id, require_items=warm_required)
+        record_property("prior_context_generation", previous["generation"])
+        record_property("prior_context_items", len(previous["items"]))
+
+        followup_prompt = f"What was mentioned about Maya? Reference {unique_id}."
+        followup = invoke(followup_prompt, explicit_id)
+        assert followup["metadata"]["conversation_id"] == explicit_id
+        prefix = f"[echo] system: {system}\n"
+        suffix = f"\nuser: {followup_prompt}"
+        reply = followup["content"]
+        if previous["items"]:
+            assert reply.startswith(prefix) and reply.endswith(suffix)
+            injected = reply[len(prefix) : -len(suffix)]
+            assert injected.startswith(
+                (
+                    "system: Relevant knowledge from memory:",
+                    "system: Recalled prior experiences",
+                )
+            )
+            assert any(
+                item.get("name") and item["name"] in injected
+                for item in previous["items"]
+            ), previous
+            record_property("observed_context", "nonempty")
+        else:
+            # The base launcher may complete extraction with no graph context.
+            # A completed empty generation must not inject unrelated history.
+            assert reply == cold_reply(followup_prompt)
+            record_property(
+                "observed_context", "empty (warm-only assertion not applicable)"
+            )
+        newer = wait_for_context(
+            store,
+            explicit_id,
+            previous_generation=previous["generation"],
+            require_items=False,
+        )
+        assert newer["generation"] > previous["generation"]
+
+        independent_ids = set()
+        for index in range(2):
+            prompt = f"A new conversation about London. Reference {unique_id}-{index}."
+            independent = invoke(prompt)
+            session = independent["metadata"]["conversation_id"]
+            assert session != explicit_id and session not in independent_ids
+            independent_ids.add(session)
+            assert independent["content"] == cold_reply(prompt)
+            wait_for_context(store, session, require_items=False)
+
+    logs = http_client.get(f"{apollo_url}/api/diagnostics/logs", params={"limit": 200})
+    logs.raise_for_status()
+    messages = [entry["message"] for entry in logs.json()]
+    assert sum(f"session={explicit_id} " in message for message in messages) >= 2
+    assert all(
+        any(f"session={session} " in message for message in messages)
+        for session in independent_ids
+    )
 
 
 class TestCLIHelp:
@@ -205,3 +397,4 @@ class TestCLIHelp:
         result = cli_runner.invoke(cli, ["chat", "--help"])
         assert result.exit_code == 0
         assert "message" in result.output.lower() or "chat" in result.output.lower()
+        assert "--conversation-id" in result.output

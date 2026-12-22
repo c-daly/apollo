@@ -4,6 +4,7 @@ from collections import Counter
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import time
 from uuid import uuid4
+from urllib.parse import urlsplit
 
 import click
 import requests
@@ -23,6 +24,7 @@ from apollo.client.hermes_client import HermesClient, HermesResponse
 from apollo.client.persona_client import PersonaClient
 from apollo.client.hcg_query_client import HCGQueryClient, HCGQueryError
 from apollo.config.settings import ApolloConfig, PersonaApiConfig
+from apollo.sdk import _normalize_base_url
 
 import os
 
@@ -93,10 +95,26 @@ def cli(ctx: click.Context) -> None:
     """
     # Load configuration and store in context
     ctx.ensure_object(dict)
-    ctx.obj["config"] = ApolloConfig.load()
-    ctx.obj["client"] = SophiaClient(ctx.obj["config"].sophia)
-    ctx.obj["hermes"] = HermesClient(ctx.obj["config"].hermes)
-    ctx.obj["persona"] = PersonaClient(ctx.obj["config"].persona_api)
+    config = ApolloConfig.load()
+    ctx.obj["config"] = config
+    ctx.obj["client"] = SophiaClient(config.sophia)
+    ctx.obj["hermes"] = HermesClient(config.hermes)
+    persona_base = _normalize_base_url(config.persona_api.host, config.persona_api.port)
+    sophia_base = _normalize_base_url(config.sophia.host, config.sophia.port)
+    ctx.obj["persona"] = PersonaClient(
+        config.persona_api,
+        apollo_api=_service_address(persona_base) != _service_address(sophia_base),
+    )
+
+
+def _service_address(url: str) -> tuple[str, str | None, int, str]:
+    """Compare configured service addresses, including common loopback aliases."""
+    parsed = urlsplit(url)
+    host = parsed.hostname
+    if host in {"localhost", "127.0.0.1", "::1"}:
+        host = "localhost"
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    return parsed.scheme, host, port, parsed.path.rstrip("/")
 
 
 @cli.command()
@@ -1037,7 +1055,7 @@ def _emit_llm_telemetry(
 
 def _persona_api_base_url(config: PersonaApiConfig) -> str:
     if config.host.startswith(("http://", "https://")):
-        return config.host.rstrip("/")
+        return config.host.rstrip("/").removesuffix("/api")
     return f"http://{config.host}:{config.port}"
 
 

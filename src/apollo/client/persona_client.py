@@ -1,4 +1,4 @@
-"""Client for interacting with the Sophia persona diary API."""
+"""HTTP client for persona diary endpoints."""
 
 from __future__ import annotations
 
@@ -11,13 +11,16 @@ from apollo.sdk import ServiceResponse
 
 
 class PersonaClient:
-    """Simple HTTP client for persona diary endpoints exposed by Sophia."""
+    """Use the supplied base URL, with an optional Apollo API path prefix."""
 
-    def __init__(self, config: PersonaApiConfig) -> None:
+    def __init__(self, config: PersonaApiConfig, *, apollo_api: bool = False) -> None:
         self.config = config
         self.base_url = _normalize_base_url(config.host, config.port)
         self.timeout = config.timeout
-        self._entries_url = f"{self.base_url}/persona/entries"
+        api_url = self.base_url
+        if apollo_api and not api_url.endswith("/api"):
+            api_url = f"{api_url}/api"
+        self._entries_url = f"{api_url}/persona/entries"
         self._headers = _build_headers(config.api_key)
 
     def create_entry(
@@ -32,7 +35,7 @@ class PersonaClient:
         emotion: List[str],
         metadata: Optional[Dict[str, Any]] = None,
     ) -> ServiceResponse:
-        """Create a persona diary entry via Sophia."""
+        """Create a persona diary entry."""
         payload: Dict[str, Any] = {
             "entry_type": entry_type,
             "content": content,
