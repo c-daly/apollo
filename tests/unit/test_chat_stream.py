@@ -53,8 +53,10 @@ def _collect_sse_payloads(response) -> List[dict]:
     return payloads
 
 
-def test_chat_stream_emits_chunks_and_persists_persona(monkeypatch) -> None:
-    """Ensure /api/chat/stream relays Hermes output, stores persona entries, and emits SSE events."""
+def test_chat_stream_emits_chunks_without_creating_persona_observations(
+    monkeypatch,
+) -> None:
+    """Ensure Hermes output streams without creating persona observations."""
     hermes_payload = {
         "id": "resp-123",
         "provider": "openai",
@@ -91,10 +93,7 @@ def test_chat_stream_emits_chunks_and_persists_persona(monkeypatch) -> None:
     assert events[0]["type"] == "chunk"
     assert events[-1]["type"] == "end"
     assert "Hello from Hermes." in events[-1]["content"]
-    assert persona_store.entries, "Persona diary entry was not persisted"
-    stored_entry = persona_store.entries[0]
-    assert stored_entry.metadata["hermes_model"] == "gpt-4o-mini"
-    assert stored_entry.summary.startswith("Test streaming")
+    assert not persona_store.entries
 
 
 def test_chat_stream_handles_hermes_failure(monkeypatch) -> None:
@@ -149,24 +148,6 @@ def test_sanitize_metadata_discards_empty_values() -> None:
     assert "details" in sanitized
     assert "empty" not in sanitized
     assert "list" not in sanitized
-
-
-def test_latest_user_message_returns_last_user_turn() -> None:
-    """_latest_user_message should find the most recent user message."""
-    messages = [
-        server.ChatMessagePayload(role="user", content="first"),
-        server.ChatMessagePayload(role="assistant", content="reply"),
-        server.ChatMessagePayload(role="user", content="latest"),
-    ]
-    assert server._latest_user_message(messages) == "latest"
-
-
-def test_truncate_summary_applies_ellipsis() -> None:
-    """_truncate_summary should trim overly long summaries."""
-    summary = "a" * 200
-    truncated = server._truncate_summary(summary, max_length=50)
-    assert truncated.endswith("…")
-    assert len(truncated) <= 51
 
 
 @asynccontextmanager

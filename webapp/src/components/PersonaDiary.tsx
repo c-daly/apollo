@@ -56,7 +56,7 @@ function PersonaDiary() {
   const [highlightMap, setHighlightMap] = useState<Record<string, number>>({})
 
   useEffect(() => {
-    if (apiEntries?.length) {
+    if (apiEntries) {
       setEntries(apiEntries)
     }
   }, [apiEntries])

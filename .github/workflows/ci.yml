@@ -148,7 +148,9 @@ jobs:
 
   playwright-e2e:
     name: Playwright E2E Tests
-    runs-on: ubuntu-latest
+    # Playwright 1.56 supports Ubuntu 24.04. Use that runner while the
+    # browser dependencies remain locked to this version.
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: webapp

@@ -95,7 +95,7 @@ def cli(ctx: click.Context) -> None:
     ctx.obj["config"] = ApolloConfig.load()
     ctx.obj["client"] = SophiaClient(ctx.obj["config"].sophia)
     ctx.obj["hermes"] = HermesClient(ctx.obj["config"].hermes)
-    ctx.obj["persona"] = PersonaClient(ctx.obj["config"].persona_api)
+    ctx.obj["persona"] = PersonaClient(ctx.obj["config"].sophia)
 
 
 @cli.command()
@@ -667,13 +667,6 @@ def chat(
                 latency_ms,
                 llm_request.metadata or {},
             )
-            _log_persona_entry(
-                persona_client=persona_client,
-                prompt=prompt,
-                response_text=completion_text,
-                response_data=response.data,
-                metadata=llm_request.metadata or {},
-            )
         else:
             console.print("[red]\u2717 Hermes request failed[/red]")
             console.print(
@@ -765,41 +758,7 @@ def diary(
     else:
         console.print(f"[red]✗ Error:[/red] {response.error or 'Unknown error'}")
         console.print(
-            "\n[dim]Tip: Ensure apollo-api server is running (apollo-api command)[/dim]"
-        )
-
-
-def _log_persona_entry(
-    *,
-    persona_client: PersonaClient,
-    prompt: str,
-    response_text: str,
-    response_data: Dict[str, Any],
-    metadata: Dict[str, Any],
-) -> None:
-    payload_metadata = _sanitize_metadata(
-        {
-            **metadata,
-            "prompt": prompt,
-            "hermes_response_id": response_data.get("id"),
-            "hermes_provider": response_data.get("provider"),
-            "hermes_model": response_data.get("model"),
-        }
-    )
-    entry_response = persona_client.create_entry(
-        content=response_text or "[Hermes returned an empty message]",
-        entry_type="observation",
-        summary=_truncate_summary(prompt),
-        sentiment=None,
-        confidence=None,
-        process=[],
-        goal=[],
-        emotion=[],
-        metadata=payload_metadata,
-    )
-    if not entry_response.success:
-        console.log(
-            f"[yellow]Warning:[/yellow] Failed to log persona entry: {entry_response.error}"
+            "\n[dim]Tip: Check whether Sophia's persona interface is available.[/dim]"
         )
 
 
@@ -814,8 +773,10 @@ def _fetch_persona_entries(
         limit=limit,
         offset=0,
     )
-    if response.success and isinstance(response.data, list):
-        return response.data
+    if response.success and isinstance(response.data, dict):
+        entries = response.data.get("entries")
+        if isinstance(entries, list):
+            return entries
     if response.error:
         console.log(
             f"[yellow]Warning:[/yellow] Unable to fetch persona context: {response.error}"
@@ -843,7 +804,7 @@ def _build_persona_metadata(entries: Sequence[Dict[str, Any]]) -> Dict[str, Any]
     if not entries:
         return metadata
 
-    entry_ids = [entry.get("id") for entry in entries if entry.get("id")]
+    entry_ids = [entry["entry_id"] for entry in entries if entry.get("entry_id")]
     entry_types = [
         str(entry.get("entry_type")).lower()
         for entry in entries
@@ -885,13 +846,6 @@ def _sanitize_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
         elif isinstance(value, (str, int, float, bool)):
             sanitized[key] = value
     return sanitized
-
-
-def _truncate_summary(text: str, max_length: int = 160) -> str:
-    text = text.strip()
-    if len(text) <= max_length:
-        return text
-    return f"{text[:max_length].rstrip()}…"
 
 
 def _build_llm_request(

@@ -29,6 +29,7 @@ class ServiceResponse(BaseModel):
     success: bool
     data: Optional[Any] = None
     error: Optional[str] = None
+    status_code: Optional[int] = None
 
     @classmethod
     def from_result(cls, result: CallResult) -> "ServiceResponse":

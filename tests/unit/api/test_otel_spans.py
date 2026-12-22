@@ -72,7 +72,7 @@ def otel_client(span_capture):
     )
 
     mock_config = MagicMock()
-    mock_config.hcg = None
+    mock_config.sophia = None
     mock_config.hermes = MagicMock()
     mock_config.hermes.host = "localhost"
     mock_config.hermes.port = 18000
