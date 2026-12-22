@@ -443,6 +443,8 @@ cmd_run() {
     
     # Run integration tests
     log_info "Running integration tests..."
+    export MILVUS_HOST=localhost
+    export MILVUS_METRICS_PORT="$MILVUS_HEALTH_PORT"
     export NEO4J_URI="bolt://localhost:${NEO4J_BOLT_PORT}"
     export NEO4J_USER
     export NEO4J_PASSWORD
@@ -487,7 +489,7 @@ Port Configuration (Apollo uses 27xxx/29xxx range):
     Neo4j:  ${NEO4J_HTTP_PORT} (http), ${NEO4J_BOLT_PORT} (bolt)
     Milvus: ${MILVUS_PORT} (grpc), ${MILVUS_HEALTH_PORT} (health)
     MinIO:  ${MINIO_PORT}, ${MINIO_CONSOLE_PORT}
-    Sophia: 47000 (ghcr.io/c-daly/sophia:ml-latest, override with SOPHIA_IMAGE_TAG)
+    Sophia: 47000 (ghcr.io/c-daly/sophia:latest, override with SOPHIA_IMAGE_TAG)
 
 Examples:
     $0 up              # Start services for manual testing

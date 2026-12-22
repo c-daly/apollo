@@ -491,6 +491,7 @@ Apollo uses standardized test stacks generated from the shared LOGOS template to
 - Milvus gRPC: `27530`
 - Milvus Metrics: `27091`
 - MinIO: `27900-27901`
+- Redis: `6379` (override with `APOLLO_TEST_REDIS_PORT`)
 - Sophia API (overlay): `47000`
 - Sophia Mock (optional): `28080`
 - Credentials: `neo4j/logosdev`
@@ -498,8 +499,8 @@ Apollo uses standardized test stacks generated from the shared LOGOS template to
 **Regenerating Test Stack:**
 ```bash
 cd ../logos
-poetry run render-test-stacks --repo apollo
-# Copy generated files from logos/tests/e2e/stack/apollo/ to apollo/containers/
+poetry run python infra/scripts/render_test_stacks.py --repo apollo
+poetry run python infra/scripts/copy_test_stacks.py --repo apollo
 ```
 
 **Test Stack Location:** `containers/`
@@ -508,6 +509,13 @@ poetry run render-test-stacks --repo apollo
 - `STACK_VERSION` - Template version hash
 
 Apollo-specific services (like the Sophia mock) are defined in `containers/docker-compose.test.apollo.yml` and can be edited locally.
+
+The default Compose project is now `apollo-test`. If upgrading an existing
+local test stack started under the implicit `containers` project, inspect
+`docker compose -p containers -f containers/docker-compose.test.yml -f containers/docker-compose.test.apollo.yml ps -a`.
+If the listed services belong to the old Apollo test stack, use the same command
+with `down` in place of `ps -a` before starting the new project. Explicit project
+names and `APOLLO_TEST_*_PORT` host-port overrides remain available.
 
 ### Code Quality
 

@@ -139,6 +139,7 @@ function run_test() {
     export NEO4J_URI="bolt://localhost:${NEO4J_BOLT_PORT}"
     export NEO4J_USER="${NEO4J_USER:-neo4j}"
     export NEO4J_PASSWORD="${NEO4J_PASSWORD:-logosdev}"
+    export NEO4J_HTTP_PORT NEO4J_BOLT_PORT
     export MILVUS_HOST=localhost MILVUS_PORT MILVUS_METRICS_PORT SOPHIA_PORT
     cd "$SCRIPT_DIR/../.."
     if poetry run pytest tests/e2e/ -v -m "e2e"; then
