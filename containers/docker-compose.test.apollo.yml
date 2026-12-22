@@ -14,15 +14,21 @@ services:
       - "${SOPHIA_PORT:-47000}:8000"
     environment:
       - NEO4J_HOST=neo4j
+      - NEO4J_URI=bolt://neo4j:7687
       - NEO4J_USER=neo4j
       - NEO4J_PASSWORD=${NEO4J_PASSWORD:-logosdev}
       - MILVUS_HOST=milvus
       - MILVUS_PORT=19530
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_URL=redis://redis:6379/0
       - SOPHIA_API_TOKEN=test-token-for-sophia
     depends_on:
       neo4j:
         condition: service_healthy
       milvus:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -41,11 +47,16 @@ services:
     environment:
       - MILVUS_HOST=milvus
       - MILVUS_PORT=19530
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_URL=redis://redis:6379/0
       - SOPHIA_HOST=sophia
       - SOPHIA_PORT=8000
       - SOPHIA_API_KEY=test-token-for-sophia
     depends_on:
       milvus:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       sophia:
         condition: service_healthy
@@ -64,7 +75,7 @@ services:
       context: ..
       dockerfile: Dockerfile
     ports:
-      - "27000:27000"
+      - "${APOLLO_TEST_API_PORT:-${APOLLO_API_PORT:-27000}}:27000"
     environment:
       - APOLLO_PORT=27000
       - SOPHIA_HOST=sophia

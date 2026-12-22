@@ -39,29 +39,25 @@ COMPOSE_FILE="${STACK_DIR}/docker-compose.test.yml"
 SOPHIA_OVERLAY="${STACK_DIR}/docker-compose.test.apollo.yml"
 ENV_FILE="${STACK_DIR}/.env.test"
 
-# Load environment from .env.test if it exists
-if [[ -f "$ENV_FILE" ]]; then
-    set -a
-    # shellcheck disable=SC1090
-    source "$ENV_FILE"
-    set +a
-fi
+# Compose reads the container environment via --env-file. Host-side
+# tests use the published ports below, and exported overrides win.
 
 # Apollo uses 27xxx port range (consistent prefix) to avoid conflicts with other LOGOS repos
 # These match the docker-compose.test.yml configuration
 # Sophia is included via docker-compose.test.sophia.yml overlay
-NEO4J_HTTP_PORT="${NEO4J_HTTP_PORT:-27474}"
-NEO4J_BOLT_PORT="${NEO4J_BOLT_PORT:-27687}"
-MILVUS_PORT="${MILVUS_PORT:-27530}"
-MILVUS_HEALTH_PORT="${MILVUS_HEALTH_PORT:-27091}"
-MINIO_PORT="${MINIO_PORT:-27900}"
-MINIO_CONSOLE_PORT="${MINIO_CONSOLE_PORT:-27901}"
+NEO4J_HTTP_PORT="${APOLLO_TEST_NEO4J_HTTP_PORT:-${NEO4J_HTTP_PORT:-27474}}"
+NEO4J_BOLT_PORT="${APOLLO_TEST_NEO4J_BOLT_PORT:-${NEO4J_BOLT_PORT:-27687}}"
+MILVUS_PORT="${APOLLO_TEST_MILVUS_PORT:-${MILVUS_PORT:-27530}}"
+MILVUS_HEALTH_PORT="${APOLLO_TEST_MILVUS_METRICS_PORT:-${MILVUS_HEALTH_PORT:-27091}}"
+MINIO_PORT="${APOLLO_TEST_MINIO_API_PORT:-${MINIO_PORT:-27900}}"
+MINIO_CONSOLE_PORT="${APOLLO_TEST_MINIO_CONSOLE_PORT:-${MINIO_CONSOLE_PORT:-27901}}"
+REDIS_PORT="${APOLLO_TEST_REDIS_PORT:-6379}"
 
 NEO4J_CONTAINER="${NEO4J_CONTAINER:-apollo-test-neo4j}"
 MILVUS_CONTAINER="${MILVUS_CONTAINER:-apollo-test-milvus}"
 
 NEO4J_USER="${NEO4J_USER:-neo4j}"
-NEO4J_PASSWORD="${NEO4J_PASSWORD:-neo4jtest}"
+NEO4J_PASSWORD="${NEO4J_PASSWORD:-logosdev}"
 
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-120}"
 
@@ -81,21 +77,29 @@ NC='\033[0m' # No Color
 
 # Port configuration as arrays (more portable than associative arrays)
 PORT_LABELS=(
+    "Apollo API"
+    "Sophia API"
+    "Hermes API"
     "Neo4j HTTP"
     "Neo4j Bolt"
     "Milvus gRPC"
     "Milvus Health"
     "MinIO"
     "MinIO Console"
+    "Redis"
 )
 
 PORT_VALUES=(
+    "${APOLLO_TEST_API_PORT:-${APOLLO_API_PORT:-27000}}"
+    "${SOPHIA_PORT:-47000}"
+    "${HERMES_PORT:-17000}"
     "$NEO4J_HTTP_PORT"
     "$NEO4J_BOLT_PORT"
     "$MILVUS_PORT"
     "$MILVUS_HEALTH_PORT"
     "$MINIO_PORT"
     "$MINIO_CONSOLE_PORT"
+    "$REDIS_PORT"
 )
 
 # Logging helpers
@@ -182,30 +186,6 @@ get_port_user() {
     fi
     echo ""
 }
-# Find and stop containers using specific ports
-stop_containers_on_ports() {
-    log_info "Checking for containers using test ports..."
-    local found=0
-    
-    for i in "${!PORT_LABELS[@]}"; do
-        local label="${PORT_LABELS[$i]}"
-        local port="${PORT_VALUES[$i]}"
-        local container
-        container=$(docker ps --format '{{.ID}} {{.Names}}' --filter "publish=${port}" 2>/dev/null | head -1)
-        if [[ -n "$container" ]]; then
-            local cid="${container%% *}"
-            local cname="${container#* }"
-            log_warn "Stopping container '$cname' using port ${port} (${label})..."
-            docker stop "$cid" 2>/dev/null || true
-            found=1
-        fi
-    done
-    
-    if [[ $found -eq 0 ]]; then
-        log_info "No conflicting containers found"
-    fi
-}
-
 # Check all test ports
 cmd_ports() {
     log_header "Apollo Test Port Status"
@@ -298,10 +278,8 @@ cmd_up() {
     check_docker
     log_header "Starting Apollo Test Stack"
     
-    # Check and handle port conflicts
-    stop_containers_on_ports
-    
-    # Bring down any existing containers from previous runs
+    # Recreate this Compose project. Other deployments may be using a port;
+    # Compose will report the conflict so an APOLLO_TEST_*_PORT can be chosen.
     compose down 2>/dev/null || true
     
     log_info "Starting services..."
@@ -315,7 +293,7 @@ cmd_up() {
     log_info "Waiting for services to become healthy..."
     echo -n "  "
     
-    local services=("neo4j" "milvus")
+    local services=("neo4j" "milvus" "redis" "sophia" "hermes" "apollo")
     local failed=0
     
     for service in "${services[@]}"; do
@@ -375,9 +353,6 @@ cmd_clean() {
     
     log_info "Stopping containers and removing volumes..."
     compose down -v 2>/dev/null || true
-    
-    # Also stop any orphaned containers on test ports
-    stop_containers_on_ports
     
     log_success "Cleanup complete"
 }
@@ -474,11 +449,15 @@ cmd_run() {
     
     # Run integration tests
     log_info "Running integration tests..."
+    export APOLLO_API_PORT="${APOLLO_TEST_API_PORT:-${APOLLO_API_PORT:-27000}}"
+    export MILVUS_HOST=localhost
+    export MILVUS_METRICS_PORT="$MILVUS_HEALTH_PORT"
     export NEO4J_URI="bolt://localhost:${NEO4J_BOLT_PORT}"
     export NEO4J_USER
     export NEO4J_PASSWORD
     export SOPHIA_HOST="localhost"
     export SOPHIA_PORT="${SOPHIA_PORT:-47000}"  # Real Sophia service port (tests skip if unavailable)
+    export SOPHIA_API_KEY="${SOPHIA_API_KEY:-test-token-for-sophia}"
     export RUN_INTEGRATION_TESTS=1
     
     cd "$APOLLO_ROOT"
