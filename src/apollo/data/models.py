@@ -172,16 +172,16 @@ class StateHistory(BaseModel):
 
 
 class GraphSnapshot(BaseModel):
-    """Complete snapshot of HCG graph state.
+    """Bounded snapshot of HCG graph state.
 
-    Used for visualization and analysis of the entire graph.
+    Used for visualization and analysis. Snapshot metadata describes its scope.
     """
 
     entities: List[Entity] = Field(
-        default_factory=list, description="All entities in the graph"
+        default_factory=list, description="Entities in the snapshot"
     )
     edges: List[CausalEdge] = Field(
-        default_factory=list, description="All causal edges"
+        default_factory=list, description="Causal edges in the snapshot"
     )
     timestamp: datetime = Field(..., description="Snapshot timestamp")
     metadata: Dict[str, Any] = Field(

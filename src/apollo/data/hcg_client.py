@@ -16,6 +16,8 @@ from apollo.data.models import (
     GraphSnapshot,
 )
 
+_EDGE_BATCH_LIMIT = 10_000
+
 
 def validate_entity_id(entity_id: str) -> str:
     """Validate and sanitize entity ID to prevent injection attacks.
@@ -220,30 +222,36 @@ class HCGClient(HCGQueryClient):
     ) -> GraphSnapshot:
         # Sophia's snapshot supports one type per request. Build a combined
         # view for the existing Apollo multi-type filter from interface results.
+        metadata: Dict[str, Any] = {"entity_types": entity_types or []}
         if entity_types and len(entity_types) > 1:
             selected: Dict[str, Entity] = {}
+            type_edges: Dict[str, dict] = {}
             for entity_type in dict.fromkeys(entity_types):
                 snapshot = self.snapshot(limit, entity_type)
                 selected.update(
                     {node["id"]: _entity(node) for node in snapshot["entities"]}
                 )
+                type_edges.update({edge["id"]: edge for edge in snapshot["edges"]})
+                if len(selected) >= limit:
+                    break
             entities = list(selected.values())[:limit]
             ids = {node.id for node in entities}
-            # One bounded edge query is enough for the common case. If Sophia
-            # returns the endpoint's maximum, query the selected sources to
-            # avoid dropping cross-type edges outside the global result.
-            raw_edges = self.list_nodes("edges", limit=10000)
-            if len(raw_edges) == 10000:
-                raw_edges = [
-                    edge
-                    for node in entities
-                    for edge in self.list_nodes("edges", source_id=node.id, limit=10000)
-                ]
-            edges = [
-                _edge(edge)
-                for edge in raw_edges
+            # One bounded edge request retrieves cross-type relationships.
+            # A full batch may omit edges, so report that explicitly and retain
+            # any additional relationships from the type snapshots we have.
+            raw_edges = self.list_nodes("edges", limit=_EDGE_BATCH_LIMIT) if ids else []
+            batch_full = len(raw_edges) >= _EDGE_BATCH_LIMIT
+            edges_by_id = {edge["id"]: edge for edge in raw_edges}
+            if batch_full:
+                for edge_id, edge in type_edges.items():
+                    edges_by_id.setdefault(edge_id, edge)
+            matching = [
+                edge
+                for edge in edges_by_id.values()
                 if edge["source_id"] in ids and edge["target_id"] in ids
             ]
+            edges = [_edge(edge) for edge in matching[:_EDGE_BATCH_LIMIT]]
+            metadata["edge_batch_limit_reached"] = batch_full
             timestamp = datetime.now(timezone.utc)
         else:
             result = self.snapshot(limit, entity_types[0] if entity_types else None)
@@ -255,8 +263,8 @@ class HCGClient(HCGQueryClient):
             edges=edges,
             timestamp=timestamp,
             metadata={
+                **metadata,
                 "entity_count": len(entities),
                 "edge_count": len(edges),
-                "entity_types": entity_types or [],
             },
         )

@@ -145,23 +145,39 @@ def test_multi_type_snapshot_uses_one_edge_batch(get, client):
     ]
     snapshot = client.get_graph_snapshot(["concept", "entity"], limit=20)
     assert [item.id for item in snapshot.edges] == ["e1"]
+    assert snapshot.metadata["edge_batch_limit_reached"] is False
     assert get.call_count == 3
 
 
 @patch("apollo.client.hcg_query_client.requests.get")
-def test_multi_type_snapshot_handles_saturated_edge_batch(get, client):
+def test_multi_type_snapshot_reports_saturation_without_per_node_queries(get, client):
     get.side_effect = [
         response(
-            {"entities": [node("n1", "concept")], "edges": [], "timestamp": STAMP}
+            {
+                "entities": [node(f"concept-{n}", "concept") for n in range(100)],
+                "edges": [edge("within-type", "concept-0", "concept-1")],
+                "timestamp": STAMP,
+            }
         ),
-        response({"entities": [node("n2", "entity")], "edges": [], "timestamp": STAMP}),
-        response([edge("outside", "other", "elsewhere")] * 10000),
-        response([edge("cross-type", "n1", "n2")]),
-        response([]),
+        response(
+            {
+                "entities": [node(f"entity-{n}", "entity") for n in range(100)],
+                "edges": [],
+                "timestamp": STAMP,
+            }
+        ),
+        response(
+            [edge("cross-type", "concept-0", "entity-0")]
+            + [edge(f"outside-{n}", "other", "elsewhere") for n in range(9999)]
+        ),
     ]
-    snapshot = client.get_graph_snapshot(["concept", "entity"], limit=10)
-    assert [item.id for item in snapshot.edges] == ["cross-type"]
-    assert get.call_count == 5
+    snapshot = client.get_graph_snapshot(["concept", "entity"], limit=200)
+    assert {item.id for item in snapshot.edges} == {"within-type", "cross-type"}
+    assert snapshot.metadata["entity_count"] == 200
+    assert snapshot.metadata["edge_count"] == 2
+    assert snapshot.metadata["edge_batch_limit_reached"] is True
+    assert get.call_count == 3
+    assert get.call_args.kwargs["params"] == {"limit": 10000}
 
 
 @patch("apollo.client.hcg_query_client.requests.get")

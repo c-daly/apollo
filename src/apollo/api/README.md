@@ -227,7 +227,9 @@ curl "http://localhost:27000/api/hcg/history?limit=30"
 
 **GET** `/api/hcg/snapshot`
 
-Get a complete snapshot of the HCG graph including entities and edges.
+Get a bounded snapshot of the HCG graph including entities and edges. For
+multi-type requests, Apollo fetches one edge batch from Sophia of at most
+10,000 edges and selects relationships between the returned entities.
 
 **Query Parameters:**
 - `entity_types` (optional): Comma-separated list of entity types to include
@@ -247,10 +249,17 @@ curl "http://localhost:27000/api/hcg/snapshot?entity_types=goal,plan&limit=100"
   "metadata": {
     "entity_count": 45,
     "edge_count": 78,
-    "entity_types": ["goal", "plan"]
+    "entity_types": ["goal", "plan"],
+    "edge_batch_limit_reached": false
   }
 }
 ```
+
+For multi-type snapshots, `metadata.edge_batch_limit_reached` is `true`
+when Sophia's edge batch reaches its limit. The returned view may then
+omit relationships. Use Sophia's scoped graph queries to explore specific
+entities when a snapshot is incomplete. `edge_count` always describes the
+edges returned in the snapshot.
 
 ## CORS Configuration
 
