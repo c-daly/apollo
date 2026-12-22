@@ -93,7 +93,8 @@ persona entries on the server:
 
 - `surface`: Always `apollo-webapp.chat-panel` for the browser UI.
 - `version`: The `VITE_APP_VERSION` string baked into the build (defaults to `dev`).
-- `session_id`: Stable UUID for the browser session so multiple turns can be stitched together.
+- `session_id`: Stable ID for the lifetime of the mounted chat panel, so multiple turns can be stitched together in diagnostics.
+- `conversation_id`: Same ID as `session_id`, used by Hermes and Sophia to associate successive turns with a conversation.
 - `message_count`: Number of messages in the trimmed history buffer that Hermes receives.
 - `locale`, `timezone`, `user_agent`: Lightweight client hints for analytics and prompt adaptation.
 - `hermes_provider_hint` / `hermes_model_hint`: Optional overrides derived from the `.env` LLM settings.
@@ -108,6 +109,9 @@ entry text equals the Hermes completion, the summary mirrors the latest user
 prompt, and the metadata block records the Hermes response ID, provider, and
 model. This keeps Neo4j/Sophia aligned with what the operator sees in the chat
 timeline even if the browser disconnects mid-stream.
+SSE chunks preserve the exact completion text, including spaces, line breaks,
+tabs, and Unicode characters. Concatenating the chunks produces the same text
+as the final SSE event and the persona entry.
 
 ### CLI Chat Command
 
@@ -120,3 +124,9 @@ The new `apollo-cli chat "..."` command uses the same integration stack:
 5. Persist each successful completion to `POST /api/persona/entries`, so Sophia's Neo4j store receives the same record the UI relies on. (The CLI still calls the REST endpoint directly; the browser now depends on `/api/chat/stream` to do this automatically.)
 
 Provider/model/temperature/max-token overrides can be supplied via `config.yaml` (under `hermes.*`) or ad-hoc CLI flags. This keeps the CLI, browser, and diagnostics timelines in sync whenever Hermes is consulted.
+
+Pass `--conversation-id <id>` on each CLI invocation to continue the same
+conversation. Apollo strips surrounding whitespace and rejects empty explicit
+IDs. Without the option, every invocation receives a new conversation ID.
+Both `conversation_id` and `session_id` carry this value through Hermes,
+diagnostic telemetry, and persona entries.

@@ -171,11 +171,17 @@ apollo-cli embed "Pick up the red block" --model small-e5
 # Chat through Hermes (/llm) with persona context
 apollo-cli chat "Summarize current HCG status and next steps"
 
+# Continue an explicitly named conversation across CLI invocations
+apollo-cli chat "My focus today is visual reasoning" --conversation-id research-session
+apollo-cli chat "What should I investigate next?" --conversation-id research-session
+
 # Override provider/model/temperature for an ad-hoc run
 apollo-cli chat "Draft a plan for tidying the lab" --provider openai --model gpt-4o-mini --temperature 0.2
 ```
 
 Both the CLI `chat` command and the Apollo web chat automatically pull the most recent persona-diary entries (default: 5) and prepend them to the Hermes system prompt so responses stay grounded in Sophia's latest beliefs/decisions. Use `--persona-limit` or `--no-persona` to tune that behaviour in the CLI.
+
+The web chat uses a conversation ID for the lifetime of the mounted chat panel. Each CLI invocation starts a new conversation unless `--conversation-id` is supplied. Reuse the same explicit ID to continue a CLI conversation. IDs may be chosen by the caller, with surrounding whitespace removed and empty IDs rejected.
 
 ### Hermes LLM Gateway
 

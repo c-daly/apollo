@@ -314,6 +314,8 @@ function buildChatMetadata({
   const metadata = {
     ...CHAT_METADATA,
     session_id: sessionId,
+    // Hermes reads Sophia's prior turn by conversation_id. Keep telemetry on session_id.
+    conversation_id: sessionId,
     message_count: conversationLength,
     timezone,
     last_user_message_at: new Date().toISOString(),
