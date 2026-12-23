@@ -4,7 +4,10 @@ import {
   recordTime,
   type ObservedRecord,
 } from '../../lib/cognitive-inspection'
-import { INSPECTION_LANES, inspectionLaneIndex } from '../../lib/inspection-lanes'
+import {
+  INSPECTION_LANES,
+  inspectionLaneIndex,
+} from '../../lib/inspection-lanes'
 
 function displayKind(record: InspectionRecord) {
   return record.detail.kind === 'receipt'
@@ -51,7 +54,9 @@ export function InspectionTimeline({
           >
             <div className="ci-time">
               <time>{time.value?.toISOString().slice(11, 23) ?? '—'}</time>
-              {time.value && <small>{time.value.toISOString().slice(0, 10)}</small>}
+              {time.value && (
+                <small>{time.value.toISOString().slice(0, 10)}</small>
+              )}
               <small>{time.basis}</small>
               <small>
                 {record.correlation.sequence != null &&
@@ -68,7 +73,9 @@ export function InspectionTimeline({
             >
               <strong>{displayKind(record).replace(/_/g, ' ')}</strong>
               <span>{record.outcome}</span>
-              <small>{record.producer} · {INSPECTION_LANES[lane].label}</small>
+              <small>
+                {record.producer} · {INSPECTION_LANES[lane].label}
+              </small>
               {record.availability && record.availability !== 'available' && (
                 <small>{record.availability}</small>
               )}

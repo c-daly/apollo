@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   skipToken,
   useInfiniteQuery,
@@ -257,6 +257,13 @@ export default function CognitiveInvestigation({
     [inspectionClient]
   )
   const [params, setParams] = useSearchParams()
+  const activeSearch = useRef<string | null>(null)
+  useEffect(() => {
+    activeSearch.current = params.toString()
+    return () => {
+      activeSearch.current = null
+    }
+  }, [params])
   const queryClient = useQueryClient()
   const imports = useQuery<RecordedInvestigations>({
     queryKey: RECORDED_INVESTIGATIONS_KEY,
@@ -430,6 +437,7 @@ export default function CognitiveInvestigation({
   }
   async function loadFiles(files: File[]) {
     if (!files.length) return
+    const startingSearch = params.toString()
     setImporting(true)
     setImportError('')
     try {
@@ -443,6 +451,9 @@ export default function CognitiveInvestigation({
             [id, combineRecorded(previous?.get(id), value)],
           ])
       )
+      // A completed local read may be retained after navigation without taking
+      // the user away from the route they opened while it was in progress.
+      if (activeSearch.current !== startingSearch) return
       if (id === runId) {
         updateParams({ source: 'recorded' })
       } else if (runId && !recorded) {
@@ -453,9 +464,10 @@ export default function CognitiveInvestigation({
         chooseRun(id)
       }
     } catch (error) {
-      setImportError(errorText(error))
+      if (activeSearch.current === startingSearch)
+        setImportError(errorText(error))
     } finally {
-      setImporting(false)
+      if (activeSearch.current !== null) setImporting(false)
     }
   }
   return (

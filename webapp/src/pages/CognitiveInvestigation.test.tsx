@@ -1,5 +1,6 @@
 import {
   render,
+  act,
   screen,
   fireEvent,
   waitFor,
@@ -378,6 +379,34 @@ describe('cognitive investigation', () => {
     expect(await screen.findByText('offline material')).toBeTruthy()
     expect(client.timeline).not.toHaveBeenCalled()
     expect(client.event).not.toHaveBeenCalled()
+  })
+
+  it('finishes an import after navigation without replacing the current route', async () => {
+    const client = ownerClient()
+    mount(client, '/investigate?source=recorded')
+    const pending = file('baseline.json', baseline)
+    let finish: (value: string) => void = () => undefined
+    Object.defineProperty(pending, 'text', {
+      value: () =>
+        new Promise<string>(resolve => {
+          finish = resolve
+        }),
+    })
+    fireEvent.change(screen.getByLabelText(/Load baseline.json/), {
+      target: { files: [pending] },
+    })
+    fireEvent.click(screen.getByRole('link', { name: 'Dashboard' }))
+    await act(async () => finish(JSON.stringify(baseline)))
+    expect(screen.getByTestId('location').textContent).toBe('/')
+    fireEvent.click(screen.getByRole('link', { name: 'Investigation' }))
+    expect(screen.getByTestId('location').textContent).toBe(
+      '/investigate?source=recorded'
+    )
+    fireEvent.change(await screen.findByLabelText('Loaded run'), {
+      target: { value: 'run-1' },
+    })
+    expect(await screen.findByText('Run run-1')).toBeTruthy()
+    expect(client.timeline).not.toHaveBeenCalled()
   })
 
   it('retains live follow/pause and selected record across routes without polling paused history', async () => {
