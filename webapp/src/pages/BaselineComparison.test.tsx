@@ -57,12 +57,13 @@ function baseline(runId: string, outcome: string) {
     ],
   }
 }
-function inspection(runId: string, role: string) {
+function inspection(runId: string, role: string, suffix = '') {
+  const eventId = `${runId}-event${suffix}`
   const correlation = {
     run_id: runId,
     case_id: 'unique.probe',
     life_id: `${runId}-life`,
-    event_id: `${runId}-event`,
+    event_id: eventId,
     conversation_id: `${runId}-conversation`,
     sequence: 1,
     observed_at: '2026-01-01T00:00:00Z',
@@ -70,7 +71,7 @@ function inspection(runId: string, role: string) {
   const receipt = {
     schema_version: 1,
     producer: 'sophia',
-    record_id: `${runId}-event:receipt`,
+    record_id: `${eventId}:receipt`,
     correlation,
     outcome: 'committed',
     availability: 'available',
@@ -83,7 +84,7 @@ function inspection(runId: string, role: string) {
   }
   const decision = {
     ...receipt,
-    record_id: `${runId}-event:decision`,
+    record_id: `${eventId}:decision`,
     outcome: role,
     detail: {
       kind: 'association',
@@ -137,6 +138,17 @@ it('compares independent run files, attaches evidence separately, drills into bo
     expect(
       within(screen.getByRole('region', { name: 'Reference run' })).getByText(
         /2 inspection records/
+      )
+    ).toBeTruthy()
+  )
+  const [additionalInspection] = inspection('reference', 'accepted', '-later')
+  load('Reference inspection and readbacks', [
+    artifact('inspection.json', additionalInspection),
+  ])
+  await waitFor(() =>
+    expect(
+      within(screen.getByRole('region', { name: 'Reference run' })).getByText(
+        /4 inspection records/
       )
     ).toBeTruthy()
   )
@@ -194,6 +206,11 @@ it('compares independent run files, attaches evidence separately, drills into bo
   )
   expect(create).toHaveBeenCalledTimes(1)
   expect(click).toHaveBeenCalledTimes(1)
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Export report with manifests' })
+  )
+  expect(create).toHaveBeenCalledTimes(2)
+  expect(click).toHaveBeenCalledTimes(2)
   vi.runAllTimers()
   vi.useRealTimers()
   click.mockRestore()

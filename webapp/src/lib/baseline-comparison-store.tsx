@@ -58,13 +58,12 @@ export function BaselineComparisonProvider({
         attachEvidence: async (side, files) => {
           const previous = slots[side].value
           if (previous) {
-            const attachments = new Map(
-              [...previous.evidenceFiles, ...files].map(file => [
-                file.name,
-                file,
-              ])
-            )
-            await load(side, previous.baselineFile, [...attachments.values()])
+            // Separate captures commonly have identical names such as
+            // inspection.json. The importer deduplicates records by identity.
+            await load(side, previous.baselineFile, [
+              ...previous.evidenceFiles,
+              ...files,
+            ])
           }
         },
         remove: side => update(side, { busy: false }),

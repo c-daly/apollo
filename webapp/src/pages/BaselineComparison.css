@@ -1,6 +1,11 @@
 .bc-page {
   gap: 1rem;
 }
+.bc-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
 .bc-two-column {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

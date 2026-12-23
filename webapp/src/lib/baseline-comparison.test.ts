@@ -4,6 +4,7 @@ import type { BaselineRun, CaseResult } from '@logos/sophia-sdk'
 import {
   compareRuns,
   comparisonReport,
+  fullComparisonReport,
   countResults,
   groupPairs,
   availableMetrics,
@@ -208,14 +209,13 @@ describe('paired baseline comparison', () => {
     })
     const reference = wire('a', 'passed'),
       candidate = wire('b', 'failed')
-    const report = comparisonReport(
-      compareRuns(
-        BaselineRunFromJSON(reference),
-        BaselineRunFromJSON(candidate),
-        reference,
-        candidate
-      )
+    const comparison = compareRuns(
+      BaselineRunFromJSON(reference),
+      BaselineRunFromJSON(candidate),
+      reference,
+      candidate
     )
+    const report = comparisonReport(comparison)
     expect(JSON.parse(JSON.stringify(report))).toEqual({
       schema_version: 1,
       reference_run_id: 'a',
@@ -237,6 +237,12 @@ describe('paired baseline comparison', () => {
           candidate: candidate.cases[0],
         },
       ],
+    })
+    expect(fullComparisonReport(comparison)).toEqual({
+      schema_version: 1,
+      reference_manifest: reference.manifest,
+      candidate_manifest: candidate.manifest,
+      comparison: report,
     })
   })
 })

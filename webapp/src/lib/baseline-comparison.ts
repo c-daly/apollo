@@ -475,15 +475,30 @@ export function comparisonReport(comparison: Comparison) {
   }
 }
 
-export function caseReport(comparison: Comparison, pair: CasePair) {
+function reportManifests(comparison: Comparison) {
   return {
-    schema_version: 1,
     reference_manifest:
       comparison.referenceWire?.manifest ??
       RunManifestToJSON(comparison.reference.manifest),
     candidate_manifest:
       comparison.candidateWire?.manifest ??
       RunManifestToJSON(comparison.candidate.manifest),
+  }
+}
+
+/** Self-contained report with source manifests and the canonical comparison. */
+export function fullComparisonReport(comparison: Comparison) {
+  return {
+    schema_version: 1,
+    ...reportManifests(comparison),
+    comparison: comparisonReport(comparison),
+  }
+}
+
+export function caseReport(comparison: Comparison, pair: CasePair) {
+  return {
+    schema_version: 1,
+    ...reportManifests(comparison),
     compatibility: comparison.compatibility,
     pair: wirePair(pair),
   }

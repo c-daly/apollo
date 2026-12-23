@@ -6,6 +6,7 @@ import {
 import {
   compareRuns,
   comparisonReport,
+  fullComparisonReport,
   caseReport,
   countResults,
   countDispositions,
@@ -390,17 +391,30 @@ export default function BaselineComparison() {
           </p>
         </div>
         {comparison && (
-          <button
-            type="button"
-            onClick={() =>
-              download(
-                `comparison-${comparison.reference.manifest.runId}-${comparison.candidate.manifest.runId}.json`,
-                comparisonReport(comparison)
-              )
-            }
-          >
-            Export comparison JSON
-          </button>
+          <div className="bc-export-actions">
+            <button
+              type="button"
+              onClick={() =>
+                download(
+                  `comparison-${comparison.reference.manifest.runId}-${comparison.candidate.manifest.runId}.json`,
+                  comparisonReport(comparison)
+                )
+              }
+            >
+              Export comparison JSON
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                download(
+                  `report-${comparison.reference.manifest.runId}-${comparison.candidate.manifest.runId}.json`,
+                  fullComparisonReport(comparison)
+                )
+              }
+            >
+              Export report with manifests
+            </button>
+          </div>
         )}
       </header>
       <div className="bc-two-column">
