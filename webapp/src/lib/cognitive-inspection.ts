@@ -20,6 +20,9 @@ import {
 import { getHermesConfig, getSophiaConfig } from './config'
 
 export type InspectionOwner = 'sophia' | 'hermes'
+export function isInspectionOwner(owner: string): owner is InspectionOwner {
+  return owner === 'sophia' || owner === 'hermes'
+}
 export type InspectionScope = {
   lifeId?: string
   conversationId?: string
@@ -27,7 +30,8 @@ export type InspectionScope = {
 }
 
 export type ObservedRecord = {
-  owner: InspectionOwner
+  /** Recorded contracts may identify producers without a live inspection API. */
+  owner: string
   record: InspectionRecord
 }
 
@@ -78,6 +82,10 @@ export class CognitiveInspectionClient {
   }
 
   event(item: ObservedRecord): Promise<InspectionRecord> {
+    if (!isInspectionOwner(item.owner))
+      return Promise.reject(
+        new Error(`No connected inspection API for ${item.owner}.`)
+      )
     return this.eventById(
       item.owner,
       item.record.recordId,
@@ -187,6 +195,7 @@ export type RecordedInvestigation = {
   records: ObservedRecord[]
   readbacks: Map<string, InspectionReadback>
   sourceNames: string[]
+  sourceBytes: number
   pageStatuses: string[]
   warnings: string[]
 }
@@ -223,7 +232,7 @@ function isWireReadback(value: unknown): value is JsonObject {
 }
 
 const MAX_RECORDED_FILE_BYTES = 32 * 1024 * 1024
-const MAX_RECORDED_BYTES = 128 * 1024 * 1024
+export const MAX_RECORDED_BYTES = 128 * 1024 * 1024
 
 function validateRecordedBaseline(run: BaselineRun) {
   const manifest = run.manifest
@@ -268,11 +277,12 @@ export async function importRecordedInvestigation(
     records: [],
     readbacks: new Map(),
     sourceNames: [],
+    sourceBytes: files.reduce((size, file) => size + file.size, 0),
     pageStatuses: [],
     warnings: [],
   }
   if (
-    files.reduce((size, file) => size + file.size, 0) > MAX_RECORDED_BYTES ||
+    result.sourceBytes > MAX_RECORDED_BYTES ||
     files.some(file => file.size > MAX_RECORDED_FILE_BYTES)
   ) {
     throw new Error(
@@ -324,8 +334,6 @@ export async function importRecordedInvestigation(
       for (const item of records) {
         if (isWireRecord(item)) {
           const record = InspectionRecordFromJSON(item)
-          if (record.producer !== 'sophia' && record.producer !== 'hermes')
-            continue
           result.records.push({ owner: record.producer, record })
           accepted++
         } else if (isWireReadback(item)) {
@@ -352,7 +360,7 @@ export async function importRecordedInvestigation(
       )
     }
   }
-  if (!result.run && result.records.length === 0)
+  if (!result.run && result.records.length === 0 && result.readbacks.size === 0)
     throw new Error(
       result.warnings.join(' ') ||
         'No baseline run or inspection records found.'
@@ -413,14 +421,14 @@ export function recordedReadback(
   investigation: RecordedInvestigation,
   item: ObservedRecord
 ) {
-  if (item.owner !== 'sophia') return undefined
   const receipt =
-    item.record.detail.kind === 'receipt'
+    item.owner === 'sophia' && item.record.detail.kind === 'receipt'
       ? item
       : investigation.records.find(
           candidate =>
-            candidate.owner === item.owner &&
+            candidate.owner === 'sophia' &&
             candidate.record.detail.kind === 'receipt' &&
+            item.record.correlation.lifeId &&
             candidate.record.correlation.eventId &&
             candidate.record.correlation.eventId ===
               item.record.correlation.eventId &&

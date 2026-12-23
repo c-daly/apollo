@@ -4,43 +4,7 @@ import {
   recordTime,
   type ObservedRecord,
 } from '../../lib/cognitive-inspection'
-
-const LANES = [
-  'Delivery',
-  'Experience',
-  'HCG / bindings',
-  'Association',
-  'Context',
-  'Body / maintenance',
-]
-
-function lane(record: InspectionRecord) {
-  switch (record.detail.kind) {
-    case 'delivery':
-      return 0
-    case 'graph':
-    case 'binding':
-      return 2
-    case 'association':
-      return 3
-    case 'context':
-      return 4
-    case 'body':
-    case 'maintenance':
-      return 5
-    case 'receipt':
-      if (
-        ['graph_annotation', 'graph_bound_annotation'].includes(
-          record.detail.role ?? ''
-        )
-      )
-        return 2
-      if (record.detail.role === 'association_query') return 3
-      return 1
-    default:
-      return 1
-  }
-}
+import { INSPECTION_LANES, inspectionLaneIndex } from '../../lib/inspection-lanes'
 
 function displayKind(record: InspectionRecord) {
   return record.detail.kind === 'receipt'
@@ -68,8 +32,8 @@ export function InspectionTimeline({
     >
       <div className="ci-lane-head">
         <span>Time / sequence</span>
-        {LANES.map(name => (
-          <span key={name}>{name}</span>
+        {INSPECTION_LANES.map(lane => (
+          <span key={lane.id}>{lane.label}</span>
         ))}
       </div>
       {records.length === 0 && (
@@ -79,6 +43,7 @@ export function InspectionTimeline({
         const record = item.record
         const key = inspectionRecordKey(item)
         const time = recordTime(record)
+        const lane = inspectionLaneIndex(record)
         return (
           <div
             key={key}
@@ -86,6 +51,7 @@ export function InspectionTimeline({
           >
             <div className="ci-time">
               <time>{time.value?.toISOString().slice(11, 23) ?? '—'}</time>
+              {time.value && <small>{time.value.toISOString().slice(0, 10)}</small>}
               <small>{time.basis}</small>
               <small>
                 {record.correlation.sequence != null &&
@@ -94,15 +60,15 @@ export function InspectionTimeline({
               </small>
             </div>
             <button
-              style={{ gridColumn: lane(record) + 2 }}
+              style={{ gridColumn: lane + 2 }}
               type="button"
-              className={`ci-event ci-lane-${lane(record)} ${key === selected ? 'ci-event-selected' : ''}`}
+              className={`ci-event ci-lane-${lane} ${key === selected ? 'ci-event-selected' : ''}`}
               aria-pressed={key === selected}
               onClick={() => select(item)}
             >
               <strong>{displayKind(record).replace(/_/g, ' ')}</strong>
               <span>{record.outcome}</span>
-              {compact && <small>{LANES[lane(record)]}</small>}
+              <small>{record.producer} · {INSPECTION_LANES[lane].label}</small>
               {record.availability && record.availability !== 'available' && (
                 <small>{record.availability}</small>
               )}

@@ -134,6 +134,37 @@
   flex-direction: row;
   align-items: center;
 }
+.ci-run-picker {
+  align-items: flex-end;
+  margin-bottom: 0.65rem;
+}
+.ci-run-picker label {
+  flex: 1 1 20rem;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: min(100%, 38rem);
+}
+.ci-timeline-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  margin: 0.7rem 0;
+}
+.ci-timeline-filters label {
+  flex: 1 1 10rem;
+}
+.ci-lane-coverage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  font-size: 0.72rem;
+  color: var(--ci-muted);
+}
+.ci-lane-coverage > span {
+  padding: 0.25rem 0.4rem;
+  border: 1px solid var(--ci-border);
+  border-radius: 0.3rem;
+}
 .ci-workspace {
   display: grid;
   grid-template-columns: minmax(0, 1.7fr) minmax(320px, 1fr);
@@ -154,11 +185,12 @@
 .ci-timeline {
   margin-top: 1rem;
   min-width: 0;
+  overflow-x: auto;
 }
 .ci-lane-head,
 .ci-timeline-row {
   display: grid;
-  grid-template-columns: minmax(88px, 0.9fr) repeat(6, minmax(0, 1fr));
+  grid-template-columns: minmax(92px, 0.9fr) repeat(8, minmax(80px, 1fr));
   gap: 5px;
 }
 .ci-lane-head {
@@ -173,9 +205,9 @@
   background: repeating-linear-gradient(
     to right,
     transparent 0,
-    transparent calc(100% / 7 - 1px),
-    color-mix(in srgb, var(--ci-border) 35%, transparent) calc(100% / 7 - 1px),
-    color-mix(in srgb, var(--ci-border) 35%, transparent) calc(100% / 7)
+    transparent calc(100% / 9 - 1px),
+    color-mix(in srgb, var(--ci-border) 35%, transparent) calc(100% / 9 - 1px),
+    color-mix(in srgb, var(--ci-border) 35%, transparent) calc(100% / 9)
   );
   padding: 0.27rem 0;
 }
@@ -238,6 +270,12 @@
 }
 .ci-lane-5 {
   --lane-color: #9abd82;
+}
+.ci-lane-6 {
+  --lane-color: #a7b7cc;
+}
+.ci-lane-7 {
+  --lane-color: #d7a895;
 }
 .ci-detail-panel {
   position: sticky;
