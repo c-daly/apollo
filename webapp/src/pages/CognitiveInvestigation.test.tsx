@@ -123,6 +123,7 @@ const wire = {
     experience_kind: 'proposal',
     role: 'association_query',
   },
+  references: [{ kind: 'graph_node', id: 'node-1' }],
 }
 const baseline = {
   schema_version: 1,
@@ -254,9 +255,42 @@ describe('cognitive investigation', () => {
       await screen.findByRole('button', { name: /association query committed/ })
     )
     expect(await screen.findByText('offline material')).toBeTruthy()
+    const graphLink = screen.getByRole('link', { name: 'node-1' })
+    expect(graphLink.getAttribute('href')).toBe(
+      '/explorer?node=node-1&inspection=1'
+    )
+    expect(graphLink.getAttribute('target')).toBe('_blank')
+    expect(graphLink.getAttribute('rel')).toBe('noopener noreferrer')
     expect(client.event).not.toHaveBeenCalled()
     expect(client.readback).not.toHaveBeenCalled()
     expect(client.timeline).not.toHaveBeenCalled()
+  })
+
+  it('rejects malformed baseline cases without discarding valid inspection records', async () => {
+    const client = ownerClient()
+    mount(client)
+    await screen.findByText(/Hermes not reachable/)
+    fireEvent.click(screen.getByRole('button', { name: 'Recorded' }))
+    const upload = screen.getByLabelText(/Load baseline.json/)
+    const malformed = file('baseline.json', { ...baseline, cases: [null] })
+    fireEvent.change(upload, { target: { files: [malformed] } })
+    expect((await screen.findByRole('alert')).textContent).toMatch(
+      /baseline.json: Baseline contains a case/
+    )
+    fireEvent.change(upload, {
+      target: {
+        files: [
+          malformed,
+          file('inspection.json', { schema_version: 1, records: [wire] }),
+        ],
+      },
+    })
+    expect(
+      await screen.findByText(/baseline.json: Baseline contains a case/)
+    ).toBeTruthy()
+    expect(
+      await screen.findByRole('button', { name: /association query committed/ })
+    ).toBeTruthy()
   })
 
   it('rejects cross-run evidence and preserves recorded chronology', async () => {

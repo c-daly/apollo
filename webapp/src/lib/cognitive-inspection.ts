@@ -4,6 +4,7 @@ import {
   InspectionReadbackFromJSON,
   InspectionRecordFromJSON,
   BaselineRunFromJSON,
+  CaseResultOutcomeEnum,
 } from '@logos/sophia-sdk'
 import type {
   BaselineRun,
@@ -222,6 +223,41 @@ function isWireReadback(value: unknown): value is JsonObject {
 const MAX_RECORDED_FILE_BYTES = 32 * 1024 * 1024
 const MAX_RECORDED_BYTES = 128 * 1024 * 1024
 
+function validateRecordedBaseline(run: BaselineRun) {
+  const manifest = run.manifest
+  if (
+    !manifest ||
+    ![
+      manifest.runId,
+      manifest.corpusVersion,
+      manifest.protocolVersion,
+      manifest.profile,
+    ].every(value => typeof value === 'string' && value.length > 0) ||
+    !Number.isFinite(manifest.startedAt?.getTime()) ||
+    !object(manifest.revisions) ||
+    Object.values(manifest.revisions).some(value => typeof value !== 'string')
+  ) {
+    throw new Error('Baseline manifest has invalid identity or provenance.')
+  }
+  for (const result of run.cases) {
+    if (
+      !result ||
+      ![
+        result.caseId,
+        result.familyId,
+        result.capabilityId,
+        result.intervention,
+      ].every(value => typeof value === 'string' && value.length > 0) ||
+      !Object.values(CaseResultOutcomeEnum).includes(result.outcome) ||
+      (result.reason != null && typeof result.reason !== 'string')
+    ) {
+      throw new Error(
+        'Baseline contains a case with invalid identity, outcome or reason.'
+      )
+    }
+  }
+}
+
 /** Read local immutable run artifacts. Recorded data never calls a live owner. */
 export async function importRecordedInvestigation(
   files: File[]
@@ -253,7 +289,9 @@ export async function importRecordedInvestigation(
         ) {
           throw new Error('Unsupported baseline run schema.')
         }
-        result.run = BaselineRunFromJSON(wire)
+        const run = BaselineRunFromJSON(wire)
+        validateRecordedBaseline(run)
+        result.run = run
         result.sourceNames.push(file.name)
         continue
       }
@@ -309,7 +347,10 @@ export async function importRecordedInvestigation(
     }
   }
   if (!result.run && result.records.length === 0)
-    throw new Error('No baseline run or inspection records found.')
+    throw new Error(
+      result.warnings.join(' ') ||
+        'No baseline run or inspection records found.'
+    )
   if (result.run) {
     const runId = result.run.manifest.runId
     const foreign = result.records.filter(

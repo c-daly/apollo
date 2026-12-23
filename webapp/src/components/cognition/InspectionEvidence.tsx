@@ -39,9 +39,11 @@ function GraphLink({ id, label }: { id: string; label?: string }) {
   const query = new URLSearchParams({ node: id, inspection: '1' })
   return (
     <Link
-      title="Open current graph neighborhood"
+      title="Open current graph neighborhood in a new tab"
       className="ci-reference-link"
       to={`/explorer?${query.toString()}`}
+      target="_blank"
+      rel="noopener noreferrer"
     >
       {label || id}
     </Link>
