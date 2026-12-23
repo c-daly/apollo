@@ -385,3 +385,43 @@ function readText(file: File): Promise<string> {
     reader.readAsText(file)
   })
 }
+
+/** Include the selected case and earlier or later captured events in its conversation. */
+export function recordsForCase(records: ObservedRecord[], caseId: string) {
+  if (!caseId) return records
+  const conversations = new Set(
+    records
+      .filter(item => item.record.correlation.caseId === caseId)
+      .map(item => item.record.correlation.conversationId)
+      .filter(Boolean)
+  )
+  return records.filter(
+    item =>
+      item.record.correlation.caseId === caseId ||
+      (item.record.correlation.conversationId &&
+        conversations.has(item.record.correlation.conversationId))
+  )
+}
+
+export function recordedReadback(
+  investigation: RecordedInvestigation,
+  item: ObservedRecord
+) {
+  if (item.owner !== 'sophia') return undefined
+  const receipt =
+    item.record.detail.kind === 'receipt'
+      ? item
+      : investigation.records.find(
+          candidate =>
+            candidate.owner === item.owner &&
+            candidate.record.detail.kind === 'receipt' &&
+            candidate.record.correlation.eventId &&
+            candidate.record.correlation.eventId ===
+              item.record.correlation.eventId &&
+            candidate.record.correlation.lifeId ===
+              item.record.correlation.lifeId
+        )
+  return receipt
+    ? investigation.readbacks.get(inspectionRecordKey(receipt))
+    : undefined
+}
