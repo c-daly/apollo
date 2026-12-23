@@ -12,6 +12,7 @@ import {
   type ObservedRecord,
 } from '../../lib/cognitive-inspection'
 import type { ComparisonRun } from '../../lib/baseline-comparison-context'
+import { resolveRecordReference } from '../../lib/investigation-navigation'
 
 function JsonValue({ value }: { value: unknown }) {
   return value == null ? (
@@ -59,20 +60,8 @@ export function ComparisonCaseEvidence({
     lifeId?: string,
     owner?: 'sophia' | 'hermes'
   ) {
-    const targets = run.records.filter(
-      item =>
-        (!lifeId || item.record.correlation.lifeId === lifeId) &&
-        (!owner || item.owner === owner)
-    )
-    return (
-      targets.find(item => item.record.recordId === id) ??
-      targets.find(
-        item =>
-          item.record.correlation.eventId === id &&
-          item.record.detail.kind !== 'receipt'
-      ) ??
-      targets.find(item => item.record.correlation.eventId === id)
-    )
+    const resolved = resolveRecordReference(run.records, id, lifeId, owner)
+    return resolved.status === 'found' ? resolved.item : undefined
   }
   function follow(id: string, lifeId?: string, owner?: 'sophia' | 'hermes') {
     const item = findReference(id, lifeId, owner)

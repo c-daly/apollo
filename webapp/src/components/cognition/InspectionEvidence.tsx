@@ -76,7 +76,9 @@ function EventLink({
           type="button"
           onClick={() => {
             if (!onEvent(id, lifeId, owner))
-              setNotice('Referenced event is outside the loaded evidence.')
+              setNotice(
+                'Reference could not be resolved uniquely in the loaded evidence.'
+              )
           }}
         >
           {id}
@@ -120,7 +122,6 @@ function References({
               id={ref.id}
               lifeId={ref.lifeId ?? undefined}
               owner={
-                ref.lifeId ||
                 ref.relation === 'cached_query' ||
                 ref.relation === 'cached_support'
                   ? 'sophia'
@@ -142,9 +143,11 @@ function References({
 function Bindings({
   title,
   bindings,
+  onEvent,
 }: {
   title: string
   bindings?: BindingReference[]
+  onEvent?: ReferenceHandler
 }) {
   return (
     <section className="ci-detail-section">
@@ -167,7 +170,15 @@ function Bindings({
                   ['Representation', binding.representation],
                   ['Meaning digest', binding.meaningDigest],
                   ['Vector digest', binding.vectorDigest],
-                  ['Established event', binding.establishedEventId],
+                  [
+                    'Established event',
+                    binding.establishedEventId && (
+                      <EventLink
+                        id={binding.establishedEventId}
+                        onEvent={onEvent}
+                      />
+                    ),
+                  ],
                 ]}
               />
             </li>
@@ -220,7 +231,10 @@ export function InspectionEvidence({
       <Fields
         values={[
           ['Record ID', record.recordId],
+          ['Reporting producer', record.producer],
           ['Event ID', c.eventId],
+          ['Run', c.runId],
+          ['Case', c.caseId],
           ['Life', c.lifeId],
           ['Conversation', c.conversationId],
           ['Request', c.requestId],
@@ -315,6 +329,7 @@ export function InspectionEvidence({
             bindings={
               detail.bindings ?? (detail.binding ? [detail.binding] : [])
             }
+            onEvent={onEvent}
           />
         </>
       )}
@@ -353,11 +368,20 @@ export function InspectionEvidence({
             A dash indicates an unrecorded count. Each count retains its
             recorded stage meaning.
           </p>
-          <Bindings title="Actual cues" bindings={detail.cues} />
+          <Bindings
+            title="Actual cues"
+            bindings={detail.cues}
+            onEvent={onEvent}
+          />
           <Bindings
             title="Selected extra binding"
             bindings={detail.associated ? [detail.associated] : []}
+            onEvent={onEvent}
           />
+          <p className="ci-muted">
+            Individual rejected candidate identities and scores are unavailable
+            in the current association detail contract.
+          </p>
           <h5>
             Eligible support evidence{' '}
             {detail.evidenceTruncated && '(truncated)'}
@@ -366,12 +390,34 @@ export function InspectionEvidence({
             <ul className="ci-reference-list">
               {detail.evidence.map(e => (
                 <li key={e.eventId}>
-                  <EventLink id={e.eventId} onEvent={onEvent} />
+                  <EventLink
+                    id={e.eventId}
+                    lifeId={c.lifeId ?? undefined}
+                    owner={record.producer === 'sophia' ? 'sophia' : undefined}
+                    onEvent={onEvent}
+                  />
                   <span className="ci-tag">Sequence {e.sequence}</span>
                   {e.proposalEventId && (
-                    <EventLink id={e.proposalEventId} onEvent={onEvent} />
+                    <EventLink
+                      id={e.proposalEventId}
+                      lifeId={c.lifeId ?? undefined}
+                      owner={
+                        record.producer === 'sophia' ? 'sophia' : undefined
+                      }
+                      onEvent={onEvent}
+                    />
                   )}
                   <code className="ci-digest">{e.wholeDigest}</code>
+                  {e.materialMembersDigest && (
+                    <small>
+                      Material members <code>{e.materialMembersDigest}</code>
+                    </small>
+                  )}
+                  {e.cueMembersDigest && (
+                    <small>
+                      Cue members <code>{e.cueMembersDigest}</code>
+                    </small>
+                  )}
                 </li>
               ))}
             </ul>
@@ -383,13 +429,22 @@ export function InspectionEvidence({
           {detail.contribution && (
             <div className="ci-contribution">
               <h5>Actual decoded contribution</h5>
-              <EventLink id={detail.contribution.eventId} onEvent={onEvent} />
+              <EventLink
+                id={detail.contribution.eventId}
+                lifeId={c.lifeId ?? undefined}
+                owner={record.producer === 'sophia' ? 'sophia' : undefined}
+                onEvent={onEvent}
+              />
               <Fields
                 values={[
                   [
                     'Annotation event',
                     <EventLink
                       id={detail.contribution.annotationEventId}
+                      lifeId={c.lifeId ?? undefined}
+                      owner={
+                        record.producer === 'sophia' ? 'sophia' : undefined
+                      }
                       onEvent={onEvent}
                     />,
                   ],
@@ -551,8 +606,14 @@ export function ReadbackEvidence({
           ['Source', readback.source],
           ['Availability', readback.availability],
           ['Reason', readback.reason],
+          ['Record ID', readback.recordId],
+          ['Event ID', readback.correlation.eventId],
+          ['Sequence', readback.correlation.sequence],
           ['Whole digest', readback.receipt?.wholeDigest],
           ['Material digest', readback.receipt?.materialDigest],
+          ['Material members digest', readback.receipt?.materialMembersDigest],
+          ['Cue members digest', readback.receipt?.cueMembersDigest],
+          ['Time digest', readback.receipt?.timeDigest],
         ]}
       />
       {readback.content != null ? (

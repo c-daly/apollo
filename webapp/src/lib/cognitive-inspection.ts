@@ -20,6 +20,9 @@ import {
 import { getHermesConfig, getSophiaConfig } from './config'
 
 export type InspectionOwner = 'sophia' | 'hermes'
+export function isInspectionOwner(owner: string): owner is InspectionOwner {
+  return owner === 'sophia' || owner === 'hermes'
+}
 export type InspectionScope = {
   lifeId?: string
   conversationId?: string
@@ -27,7 +30,8 @@ export type InspectionScope = {
 }
 
 export type ObservedRecord = {
-  owner: InspectionOwner
+  /** Recorded contracts may identify producers without a live inspection API. */
+  owner: string
   record: InspectionRecord
 }
 
@@ -78,6 +82,10 @@ export class CognitiveInspectionClient {
   }
 
   event(item: ObservedRecord): Promise<InspectionRecord> {
+    if (!isInspectionOwner(item.owner))
+      return Promise.reject(
+        new Error(`No connected inspection API for ${item.owner}.`)
+      )
     return this.eventById(
       item.owner,
       item.record.recordId,
@@ -136,8 +144,22 @@ function fetchWithTimeout(timeout: number): typeof fetch {
   }
 }
 
+function inspectionIdentityKey(
+  owner: string,
+  lifeId: string | null | undefined,
+  recordId: string,
+  runId: string | null | undefined
+): string {
+  return JSON.stringify([owner, lifeId ?? null, recordId, runId ?? null])
+}
+
 export function inspectionRecordKey(item: ObservedRecord): string {
-  return `${item.owner}:${item.record.correlation.lifeId ?? ''}:${item.record.recordId}`
+  return inspectionIdentityKey(
+    item.owner,
+    item.record.correlation.lifeId,
+    item.record.recordId,
+    item.record.correlation.runId
+  )
 }
 
 export function recordTime(record: InspectionRecord): {
@@ -187,8 +209,57 @@ export type RecordedInvestigation = {
   records: ObservedRecord[]
   readbacks: Map<string, InspectionReadback>
   sourceNames: string[]
+  sourceBytes: number
+  sourceRunIds: (string | null)[]
   pageStatuses: string[]
   warnings: string[]
+}
+
+/** Compare repeated captured identities before retaining the latest observation. */
+export function mergeRecordedEvidence(
+  records: ObservedRecord[],
+  readbacks: InspectionReadback[]
+): Pick<RecordedInvestigation, 'records' | 'readbacks' | 'warnings'> {
+  const recordMap = new Map<string, ObservedRecord>()
+  const readbackMap = new Map<string, InspectionReadback>()
+  let recordConflicts = 0
+  let readbackConflicts = 0
+  for (const item of records) {
+    const key = inspectionRecordKey(item)
+    const previous = recordMap.get(key)
+    if (
+      previous &&
+      JSON.stringify(previous.record) !== JSON.stringify(item.record)
+    )
+      recordConflicts++
+    recordMap.set(key, item)
+  }
+  for (const item of readbacks) {
+    const key = inspectionIdentityKey(
+      'sophia',
+      item.correlation.lifeId,
+      item.recordId,
+      item.correlation.runId
+    )
+    const previous = readbackMap.get(key)
+    if (previous && JSON.stringify(previous) !== JSON.stringify(item))
+      readbackConflicts++
+    readbackMap.set(key, item)
+  }
+  const warnings: string[] = []
+  if (recordConflicts)
+    warnings.push(
+      `${recordConflicts} repeated record identities have differing captured details. The latest attached details are displayed.`
+    )
+  if (readbackConflicts)
+    warnings.push(
+      `${readbackConflicts} repeated readback identities have differing captured material or availability. The latest attached readback is displayed.`
+    )
+  return {
+    records: orderedRecords([...recordMap.values()]),
+    readbacks: readbackMap,
+    warnings,
+  }
 }
 
 type JsonObject = Record<string, unknown>
@@ -223,7 +294,7 @@ function isWireReadback(value: unknown): value is JsonObject {
 }
 
 const MAX_RECORDED_FILE_BYTES = 32 * 1024 * 1024
-const MAX_RECORDED_BYTES = 128 * 1024 * 1024
+export const MAX_RECORDED_BYTES = 128 * 1024 * 1024
 
 function validateRecordedBaseline(run: BaselineRun) {
   const manifest = run.manifest
@@ -268,11 +339,14 @@ export async function importRecordedInvestigation(
     records: [],
     readbacks: new Map(),
     sourceNames: [],
+    sourceBytes: files.reduce((size, file) => size + file.size, 0),
+    sourceRunIds: [],
     pageStatuses: [],
     warnings: [],
   }
+  let readbacks: InspectionReadback[] = []
   if (
-    files.reduce((size, file) => size + file.size, 0) > MAX_RECORDED_BYTES ||
+    result.sourceBytes > MAX_RECORDED_BYTES ||
     files.some(file => file.size > MAX_RECORDED_FILE_BYTES)
   ) {
     throw new Error(
@@ -324,16 +398,11 @@ export async function importRecordedInvestigation(
       for (const item of records) {
         if (isWireRecord(item)) {
           const record = InspectionRecordFromJSON(item)
-          if (record.producer !== 'sophia' && record.producer !== 'hermes')
-            continue
           result.records.push({ owner: record.producer, record })
           accepted++
         } else if (isWireReadback(item)) {
           const readback = InspectionReadbackFromJSON(item)
-          result.readbacks.set(
-            `sophia:${readback.correlation.lifeId ?? ''}:${readback.recordId}`,
-            readback
-          )
+          readbacks.push(readback)
           accepted++
         }
       }
@@ -352,7 +421,7 @@ export async function importRecordedInvestigation(
       )
     }
   }
-  if (!result.run && result.records.length === 0)
+  if (!result.run && result.records.length === 0 && readbacks.length === 0)
     throw new Error(
       result.warnings.join(' ') ||
         'No baseline run or inspection records found.'
@@ -369,17 +438,33 @@ export async function importRecordedInvestigation(
     result.records = result.records.filter(
       item => item.record.correlation.runId === runId
     )
-    for (const [key, readback] of result.readbacks) {
+    readbacks = readbacks.filter(readback => {
       if (readback.correlation.runId !== runId) {
-        result.readbacks.delete(key)
         result.warnings.push(
           `Readback ${readback.recordId} has a missing or different run ID and was excluded.`
         )
+        return false
       }
-    }
+      return true
+    })
   }
-  result.records = orderedRecords(result.records)
-  return result
+  result.sourceRunIds = [
+    ...new Set([
+      ...result.records.map(item => item.record.correlation.runId ?? null),
+      ...readbacks.map(item => item.correlation.runId ?? null),
+    ]),
+  ]
+  if (!result.run && result.sourceRunIds.length > 1) {
+    result.warnings.push(
+      'Mixed or unscoped run identities are retained as a separate tab-local capture.'
+    )
+  }
+  const merged = mergeRecordedEvidence(result.records, readbacks)
+  return {
+    ...result,
+    ...merged,
+    warnings: [...result.warnings, ...merged.warnings],
+  }
 }
 
 function readText(file: File): Promise<string> {
@@ -398,14 +483,24 @@ export function recordsForCase(records: ObservedRecord[], caseId: string) {
   const conversations = new Set(
     records
       .filter(item => item.record.correlation.caseId === caseId)
-      .map(item => item.record.correlation.conversationId)
-      .filter(Boolean)
+      .filter(item => item.record.correlation.conversationId)
+      .map(item =>
+        JSON.stringify([
+          item.record.correlation.runId ?? null,
+          item.record.correlation.conversationId,
+        ])
+      )
   )
   return records.filter(
     item =>
       item.record.correlation.caseId === caseId ||
       (item.record.correlation.conversationId &&
-        conversations.has(item.record.correlation.conversationId))
+        conversations.has(
+          JSON.stringify([
+            item.record.correlation.runId ?? null,
+            item.record.correlation.conversationId,
+          ])
+        ))
   )
 }
 
@@ -413,19 +508,21 @@ export function recordedReadback(
   investigation: RecordedInvestigation,
   item: ObservedRecord
 ) {
-  if (item.owner !== 'sophia') return undefined
   const receipt =
-    item.record.detail.kind === 'receipt'
+    item.owner === 'sophia' && item.record.detail.kind === 'receipt'
       ? item
       : investigation.records.find(
           candidate =>
-            candidate.owner === item.owner &&
+            candidate.owner === 'sophia' &&
             candidate.record.detail.kind === 'receipt' &&
+            item.record.correlation.lifeId &&
             candidate.record.correlation.eventId &&
             candidate.record.correlation.eventId ===
               item.record.correlation.eventId &&
             candidate.record.correlation.lifeId ===
-              item.record.correlation.lifeId
+              item.record.correlation.lifeId &&
+            (candidate.record.correlation.runId ?? null) ===
+              (item.record.correlation.runId ?? null)
         )
   return receipt
     ? investigation.readbacks.get(inspectionRecordKey(receipt))

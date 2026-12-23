@@ -5,6 +5,7 @@ import Explorer from './pages/Explorer'
 import CognitiveInvestigation from './pages/CognitiveInvestigation'
 import BaselineComparison from './pages/BaselineComparison'
 import { BaselineComparisonProvider } from './lib/baseline-comparison-store'
+import { InvestigationNavLink } from './components/cognition/InvestigationNavLink'
 import './App.css'
 
 const queryClient = new QueryClient()
@@ -24,9 +25,7 @@ function App() {
                 <Link to="/" className="nav-link">
                   Dashboard
                 </Link>
-                <Link to="/investigate" className="nav-link">
-                  Investigation
-                </Link>
+                <InvestigationNavLink />
                 <Link to="/baselines" className="nav-link">
                   Baselines
                 </Link>

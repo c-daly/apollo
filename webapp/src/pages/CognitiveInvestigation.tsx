@@ -1,24 +1,48 @@
-import { useMemo, useState, type FormEvent } from 'react'
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import {
+  skipToken,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import type { InspectionPage } from '@logos/sophia-sdk'
 import {
   InspectionEvidence,
   ReadbackEvidence,
 } from '../components/cognition/InspectionEvidence'
+import { RecordedControls } from '../components/cognition/RecordedControls'
+import { InspectionTimeline } from '../components/cognition/InspectionTimeline'
 import {
   CognitiveInspectionClient,
   createCognitiveInspectionClient,
   importRecordedInvestigation,
   inspectionRecordKey,
+  isInspectionOwner,
   orderedRecords,
   recordsForCase,
+  recordedReadback,
   type InspectionOwner,
   type InspectionScope,
   type ObservedRecord,
   type RecordedInvestigation,
 } from '../lib/cognitive-inspection'
-import { InspectionTimeline } from '../components/cognition/InspectionTimeline'
+import {
+  changeParams,
+  combineRecorded,
+  resolveRecordReference,
+  recordedIdentity,
+  recordTarget,
+  targetForRecord,
+  targetParams,
+  RECORDED_INVESTIGATIONS_KEY,
+  type RecordedInvestigations,
+} from '../lib/investigation-navigation'
+import {
+  INSPECTION_LANES,
+  inspectionLane,
+  recordedContextGeneration,
+} from '../lib/inspection-lanes'
 import './CognitiveInvestigation.css'
 
 const MAX_LIVE_PAGES = 20
@@ -147,10 +171,15 @@ function useTimeline(
         : undefined,
     enabled,
     retry: false,
+    refetchOnMount: follow,
+    refetchOnWindowFocus: follow,
+    refetchOnReconnect: follow,
+    retryOnMount: follow,
     refetchInterval: query =>
       follow &&
-      query.state.data?.pages.length === 1 &&
-      !query.state.data.pages[0].nextCursor
+      (!query.state.data ||
+        (query.state.data.pages.length === 1 &&
+          !query.state.data.pages[0].nextCursor))
         ? 5000
         : false,
   })
@@ -218,126 +247,6 @@ function OwnerStatus({
   )
 }
 
-function RecordedControls({
-  value,
-  caseId,
-  setCaseId,
-}: {
-  value: RecordedInvestigation
-  caseId: string
-  setCaseId: (id: string) => void
-}) {
-  const manifest = value.run?.manifest
-  const cases = [
-    ...new Set([
-      ...(value.run?.cases.map(result => result.caseId) ?? []),
-      ...value.records.flatMap(item =>
-        item.record.correlation.caseId ? [item.record.correlation.caseId] : []
-      ),
-    ]),
-  ]
-  const results =
-    value.run?.cases.filter(result => result.caseId === caseId) ?? []
-  return (
-    <div className="ci-recorded-summary">
-      <div className="ci-recorded-head">
-        <div>
-          <strong>{manifest?.profile ?? 'Recorded inspection'}</strong>
-          <p className="ci-muted">
-            Run {manifest?.runId ?? 'manifest unavailable'}
-          </p>
-        </div>
-        <label>
-          Case
-          <select value={caseId} onChange={e => setCaseId(e.target.value)}>
-            <option value="">All loaded cases</option>
-            {cases.map(id => (
-              <option key={id}>{id}</option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {manifest && (
-        <details>
-          <summary>Run provenance</summary>
-          <dl className="ci-fields">
-            {Object.entries(manifest.revisions ?? {}).map(([name, rev]) => (
-              <div key={name}>
-                <dt>{name}</dt>
-                <dd>
-                  <code>{rev}</code>
-                </dd>
-              </div>
-            ))}
-            <div>
-              <dt>Corpus</dt>
-              <dd>{manifest.corpusVersion}</dd>
-            </div>
-            <div>
-              <dt>Protocol</dt>
-              <dd>{manifest.protocolVersion}</dd>
-            </div>
-          </dl>
-        </details>
-      )}
-      {results.length > 0 && (
-        <details open>
-          <summary>Case results ({results.length})</summary>
-          <div className="ci-case-results">
-            {results.map((result, index) => (
-              <details key={`${result.capabilityId}-${index}`}>
-                <summary>
-                  {result.capabilityId} · {result.intervention}{' '}
-                  <span className="ci-tag">{result.outcome}</span>
-                </summary>
-                {result.reason && <p>{result.reason}</p>}
-                <pre className="ci-material">
-                  {JSON.stringify(
-                    {
-                      expected: result.expected,
-                      observed: result.observed,
-                      measurements: result.measurements,
-                      evidence: result.evidence,
-                    },
-                    null,
-                    2
-                  )}
-                </pre>
-              </details>
-            ))}
-          </div>
-        </details>
-      )}
-      <div className="ci-owner-grid">
-        {(['sophia', 'hermes'] as const).map(owner => {
-          const count = value.records.filter(
-            item => item.owner === owner
-          ).length
-          return (
-            <div key={owner} className="ci-owner-status">
-              <strong>{owner === 'sophia' ? 'Sophia' : 'Hermes'}</strong>
-              <span>
-                {count ? `${count} recorded events` : 'No owner records loaded'}
-              </span>
-            </div>
-          )
-        })}
-      </div>
-      {value.pageStatuses.map((status, index) => (
-        <p key={index} className="ci-muted">
-          {status}
-        </p>
-      ))}
-      <p className="ci-muted">Loaded files: {value.sourceNames.join(', ')}</p>
-      {value.warnings.map((warning, index) => (
-        <p key={index} className="ci-warning">
-          {warning}
-        </p>
-      ))}
-    </div>
-  )
-}
-
 export default function CognitiveInvestigation({
   inspectionClient,
 }: {
@@ -348,6 +257,30 @@ export default function CognitiveInvestigation({
     [inspectionClient]
   )
   const [params, setParams] = useSearchParams()
+  const activeSearch = useRef<string | null>(null)
+  useEffect(() => {
+    activeSearch.current = params.toString()
+    return () => {
+      activeSearch.current = null
+    }
+  }, [params])
+  const queryClient = useQueryClient()
+  const imports = useQuery<RecordedInvestigations>({
+    queryKey: RECORDED_INVESTIGATIONS_KEY,
+    queryFn: skipToken,
+    gcTime: Infinity,
+  })
+  const loadedRuns = imports.data ?? new Map<string, RecordedInvestigation>()
+  const mode = params.get('source') === 'recorded' ? 'recorded' : 'live'
+  const follow = params.get('follow') === '1'
+  const runId = params.get('run_id') ?? ''
+  const recorded = loadedRuns.get(runId)
+  const caseId = params.get('case_id') ?? ''
+  const target = recordTarget(params, mode)
+  const stageFilter = params.get('stage') ?? ''
+  const ownerFilter = params.get('owner') ?? ''
+  const updateParams = (changes: Parameters<typeof changeParams>[1]) =>
+    setParams(previous => changeParams(previous, changes))
   const scope = useMemo(
     () => ({
       lifeId: params.get('life_id') || undefined,
@@ -356,18 +289,8 @@ export default function CognitiveInvestigation({
     }),
     [params]
   )
-  const [mode, setMode] = useState<'live' | 'recorded'>('live')
-  const [follow, setFollow] = useState(false)
-  const [recorded, setRecorded] = useState<RecordedInvestigation>()
-  const [caseId, setCaseId] = useState('')
   const [importError, setImportError] = useState('')
   const [importing, setImporting] = useState(false)
-  const [selectedKey, setSelectedKey] = useState<string | null>(null)
-  const [linkedTarget, setLinkedTarget] = useState<{
-    owner: InspectionOwner
-    recordId: string
-    lifeId?: string
-  }>()
   const live = mode === 'live'
   const hermesEnabled = live && !!(scope.conversationId || scope.requestId)
   const sophia = useTimeline(client, 'sophia', scope, live, follow)
@@ -391,27 +314,59 @@ export default function CognitiveInvestigation({
         : []),
     ])
   }, [live, recorded, sophia.data, hermes.data, hermesEnabled])
-  const visibleRecords = useMemo(
+  const caseRecords = useMemo(
     () => (live ? records : recordsForCase(records, caseId)),
     [records, live, caseId]
   )
-  const selected = records.find(
-    item => inspectionRecordKey(item) === selectedKey
+  const visibleRecords = caseRecords.filter(
+    item =>
+      (!stageFilter || inspectionLane(item.record) === stageFilter) &&
+      (!ownerFilter || item.record.producer === ownerFilter)
   )
+  const matchingTargets = records.filter(
+    item =>
+      target &&
+      item.owner === target.owner &&
+      item.record.recordId === target.recordId &&
+      (item.record.correlation.lifeId ?? undefined) === target.lifeId &&
+      (target.runId === undefined ||
+        (item.record.correlation.runId ?? null) === target.runId)
+  )
+  const selected = matchingTargets.length === 1 ? matchingTargets[0] : undefined
+  const selectedKey = selected ? inspectionRecordKey(selected) : null
   const detail = useQuery({
-    queryKey: ['cognition', 'event', selectedKey, linkedTarget],
-    queryFn: () =>
-      linkedTarget
-        ? client.eventById(
-            linkedTarget.owner,
-            linkedTarget.recordId,
-            linkedTarget.lifeId
-          )
-        : client.event(selected!),
-    enabled: live && !!(selected || linkedTarget),
+    queryKey: ['cognition', 'event', target],
+    queryFn: () => {
+      if (!target || !isInspectionOwner(target.owner))
+        throw new Error('No connected inspection owner for this record.')
+      return selected
+        ? client.event(selected)
+        : client.eventById(target.owner, target.recordId, target.lifeId)
+    },
+    enabled: live && !!target && matchingTargets.length < 2,
     retry: false,
+    refetchOnMount: follow,
+    refetchOnWindowFocus: follow,
+    refetchOnReconnect: follow,
+    retryOnMount: follow,
+    refetchInterval: follow && live ? 5000 : false,
   })
   const event = live ? (detail.data ?? selected?.record) : selected?.record
+  const generation = event && recordedContextGeneration(event)
+  const generationRecords = generation
+    ? records.filter(
+        item =>
+          recordedContextGeneration(item.record) === generation &&
+          item.record.correlation.conversationId ===
+            event?.correlation.conversationId &&
+          (item.record.correlation.runId ?? null) ===
+            (event?.correlation.runId ?? null) &&
+          !(
+            item.record.recordId === event?.recordId &&
+            item.owner === event?.producer
+          )
+      )
+    : []
   const receipt =
     event?.producer === 'sophia' &&
     (event.detail.kind === 'receipt' ||
@@ -423,7 +378,9 @@ export default function CognitiveInvestigation({
             item.record.detail.kind === 'receipt' &&
             item.record.correlation.eventId &&
             item.record.correlation.eventId === event?.correlation.eventId &&
-            item.record.correlation.lifeId === event?.correlation.lifeId
+            item.record.correlation.lifeId === event?.correlation.lifeId &&
+            (item.record.correlation.runId ?? null) ===
+              (event?.correlation.runId ?? null)
         )?.record
   const readbackKey = receipt
     ? inspectionRecordKey({ owner: 'sophia', record: receipt })
@@ -436,71 +393,88 @@ export default function CognitiveInvestigation({
   })
   const readbackValue = live
     ? readback.data
-    : recorded?.readbacks.get(readbackKey ?? '')
-  function clearSelection() {
-    setSelectedKey(null)
-    setLinkedTarget(undefined)
-  }
+    : recorded && selected && recordedReadback(recorded, selected)
   function select(item: ObservedRecord) {
-    setSelectedKey(inspectionRecordKey(item))
-    setLinkedTarget(undefined)
+    updateParams(targetParams(mode, targetForRecord(item)))
   }
   function followReference(
     id: string,
     lifeId?: string,
     owner?: InspectionOwner
   ) {
-    const item = records.find(
-      candidate =>
-        (!owner || candidate.owner === owner) &&
-        (!lifeId || candidate.record.correlation.lifeId === lifeId) &&
-        (candidate.record.recordId === id ||
-          candidate.record.correlation.eventId === id)
-    )
-    if (item) {
-      select(item)
+    const resolved = resolveRecordReference(records, id, lifeId, owner)
+    if (resolved.status === 'found') {
+      select(resolved.item)
       return true
     }
-    if (!live || !event) return false
-    setSelectedKey(null)
-    setLinkedTarget({
-      owner:
-        owner ??
-        (lifeId ||
-        id.startsWith('graph-step:') ||
-        id.startsWith('delivery-stage:') ||
-        id.startsWith('operation-stage:')
-          ? 'sophia'
-          : event.producer === 'hermes'
-            ? 'hermes'
-            : 'sophia'),
-      recordId: id,
-      lifeId: lifeId ?? event.correlation.lifeId ?? undefined,
-    })
+    if (!live || resolved.status === 'ambiguous') return false
+    // These exact record namespaces are emitted by Sophia's inspection API.
+    const knownOwner =
+      owner ??
+      (['graph-step:', 'delivery-stage:', 'operation-stage:'].some(prefix =>
+        id.startsWith(prefix)
+      )
+        ? 'sophia'
+        : undefined)
+    if (!knownOwner) return false
+    updateParams(
+      targetParams('live', {
+        owner: knownOwner,
+        recordId: id,
+        lifeId: lifeId ?? (knownOwner === 'sophia' ? scope.lifeId : undefined),
+      })
+    )
     return true
   }
   function apply(scope: InspectionScope) {
-    const updated = new URLSearchParams()
-    if (scope.lifeId) updated.set('life_id', scope.lifeId)
-    if (scope.conversationId)
-      updated.set('conversation_id', scope.conversationId)
-    if (scope.requestId) updated.set('request_id', scope.requestId)
-    clearSelection()
-    setParams(updated)
+    updateParams({
+      life_id: scope.lifeId,
+      conversation_id: scope.conversationId,
+      request_id: scope.requestId,
+      ...targetParams('live'),
+    })
+  }
+  function chooseRun(id: string) {
+    updateParams({
+      source: 'recorded',
+      run_id: id || undefined,
+      case_id: undefined,
+      ...targetParams('recorded'),
+    })
   }
   async function loadFiles(files: File[]) {
     if (!files.length) return
+    const startingSearch = params.toString()
     setImporting(true)
     setImportError('')
     try {
-      setRecorded(await importRecordedInvestigation(files))
-      setCaseId('')
-      clearSelection()
-      setMode('recorded')
+      const value = await importRecordedInvestigation(files)
+      const id = recordedIdentity(value)
+      queryClient.setQueryData<RecordedInvestigations>(
+        RECORDED_INVESTIGATIONS_KEY,
+        previous =>
+          new Map([
+            ...(previous ?? []),
+            [id, combineRecorded(previous?.get(id), value)],
+          ])
+      )
+      // A completed local read may be retained after navigation without taking
+      // the user away from the route they opened while it was in progress.
+      if (activeSearch.current !== startingSearch) return
+      if (id === runId) {
+        updateParams({ source: 'recorded' })
+      } else if (runId && !recorded) {
+        setImportError(
+          `The linked run is ${runId}; the selected artifacts identify ${id}. Choose the loaded run to inspect it.`
+        )
+      } else {
+        chooseRun(id)
+      }
     } catch (error) {
-      setImportError(errorText(error))
+      if (activeSearch.current === startingSearch)
+        setImportError(errorText(error))
     } finally {
-      setImporting(false)
+      if (activeSearch.current !== null) setImporting(false)
     }
   }
   return (
@@ -516,19 +490,13 @@ export default function CognitiveInvestigation({
         <div className="ci-segment" aria-label="Evidence source">
           <button
             aria-pressed={live}
-            onClick={() => {
-              setMode('live')
-              clearSelection()
-            }}
+            onClick={() => updateParams({ source: undefined })}
           >
             Live
           </button>
           <button
             aria-pressed={!live}
-            onClick={() => {
-              setMode('recorded')
-              clearSelection()
-            }}
+            onClick={() => updateParams({ source: 'recorded' })}
           >
             Recorded
           </button>
@@ -537,7 +505,7 @@ export default function CognitiveInvestigation({
       {live ? (
         <section className="ci-controls">
           <ScopePicker
-            key={params.toString()}
+            key={JSON.stringify(scope)}
             client={client}
             scope={scope}
             onApply={apply}
@@ -558,7 +526,7 @@ export default function CognitiveInvestigation({
               onClick={() => {
                 void sophia.refetch()
                 if (hermesEnabled) void hermes.refetch()
-                if (selected || linkedTarget) void detail.refetch()
+                if (target) void detail.refetch()
               }}
             >
               Refresh evidence
@@ -567,10 +535,17 @@ export default function CognitiveInvestigation({
               <input
                 type="checkbox"
                 checked={follow}
-                onChange={e => setFollow(e.target.checked)}
+                onChange={e =>
+                  updateParams({ follow: e.target.checked ? '1' : undefined })
+                }
               />{' '}
               Follow live
             </label>
+            {!follow && (
+              <small className="ci-muted">
+                Paused. Refresh manually to advance the loaded scope.
+              </small>
+            )}
             {follow &&
               (sophia.hasNextPage ||
                 (hermesEnabled && hermes.hasNextPage) ||
@@ -585,6 +560,54 @@ export default function CognitiveInvestigation({
         </section>
       ) : (
         <section className="ci-controls">
+          {loadedRuns.size > 0 && (
+            <div className="ci-toolbar ci-run-picker">
+              <label>
+                Loaded run
+                <select
+                  aria-label="Loaded run"
+                  value={runId}
+                  onChange={e => chooseRun(e.target.value)}
+                >
+                  {!recorded && (
+                    <option value={runId}>
+                      {runId || 'Choose a loaded run'} (not loaded)
+                    </option>
+                  )}
+                  {[...loadedRuns].map(([id, value]) => (
+                    <option key={id} value={id}>
+                      {value.run?.manifest.profile ?? 'Recorded capture'} · {id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {recorded && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    queryClient.setQueryData<RecordedInvestigations>(
+                      RECORDED_INVESTIGATIONS_KEY,
+                      previous => {
+                        const next = new Map(previous)
+                        next.delete(runId)
+                        return next
+                      }
+                    )
+                    chooseRun('')
+                  }}
+                >
+                  Forget loaded run
+                </button>
+              )}
+            </div>
+          )}
+          {runId && !recorded && (
+            <p className="ci-warning">
+              Linked run {runId} is not loaded in this tab. Reattach its
+              recorded artifacts to restore the selection if it has a canonical
+              run identity.
+            </p>
+          )}
           <label className="ci-file">
             Load baseline.json, inspection.json and optional readbacks.json
             <input
@@ -608,15 +631,21 @@ export default function CognitiveInvestigation({
             <RecordedControls
               value={recorded}
               caseId={caseId}
-              setCaseId={id => {
-                setCaseId(id)
-                clearSelection()
-              }}
+              setCaseId={id =>
+                updateParams({
+                  case_id: id || undefined,
+                  ...targetParams('recorded'),
+                })
+              }
+              select={select}
             />
           )}
           <p className="ci-muted">
-            Recorded evidence is loaded locally. Live diagnostic APIs are not
-            queried in this mode. Artifact contents are displayed as supplied.
+            Recorded artifacts remain in this tab while navigating. For a run
+            with a canonical ID, reattach its artifacts after a reload to
+            restore the linked selection. Mixed or unidentified captures have a
+            tab-local identity. Live diagnostic APIs are not queried in recorded
+            mode.
           </p>
         </section>
       )}
@@ -630,6 +659,92 @@ export default function CognitiveInvestigation({
             Owner-reported UTC timestamps organize the lanes. Sequence numbers
             are local to a life. Correlation establishes recorded relationships.
           </p>
+          <div className="ci-timeline-filters">
+            <label>
+              Producer
+              <select
+                aria-label="Producer"
+                value={ownerFilter}
+                onChange={e =>
+                  updateParams({ owner: e.target.value || undefined })
+                }
+              >
+                <option value="">All loaded producers</option>
+                {[
+                  ...new Set([
+                    'sophia',
+                    'hermes',
+                    ...caseRecords.map(item => item.record.producer),
+                  ]),
+                ].map(owner => (
+                  <option key={owner} value={owner}>
+                    {owner}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Stage
+              <select
+                aria-label="Stage"
+                value={stageFilter}
+                onChange={e =>
+                  updateParams({ stage: e.target.value || undefined })
+                }
+              >
+                <option value="">All stages</option>
+                {INSPECTION_LANES.map(lane => (
+                  <option key={lane.id} value={lane.id}>
+                    {lane.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="ci-lane-coverage" aria-label="Loaded stage coverage">
+            {INSPECTION_LANES.map(lane => {
+              const count = caseRecords.filter(
+                item => inspectionLane(item.record) === lane.id
+              ).length
+              return (
+                <span key={lane.id}>
+                  {lane.label} ·{' '}
+                  {count ? `${count} records` : 'No records loaded'}
+                </span>
+              )
+            })}
+          </div>
+          <p className="ci-muted">
+            Stage coverage reflects loaded producer records. Connected
+            inspection interfaces cover Sophia and Hermes. Recorded captures can
+            identify additional producers; empty lanes have unknown activity.
+          </p>
+          {!live && recorded && records.length === 0 && (
+            <p className="ci-warning">
+              No producer timeline is attached for this run. Case results and
+              available source references appear above; chronological events
+              require an inspection artifact.
+            </p>
+          )}
+          {selected && !visibleRecords.includes(selected) && (
+            <div className="ci-toolbar">
+              <small>
+                The selected event is outside the displayed filters.
+              </small>
+              <button
+                type="button"
+                onClick={() =>
+                  updateParams({
+                    stage: undefined,
+                    owner: undefined,
+                    ...(!live && { case_id: undefined }),
+                  })
+                }
+              >
+                Show selected event
+              </button>
+            </div>
+          )}
           {!!caseId && !live && (
             <p className="ci-muted">
               Selected case is highlighted; recorded events from its
@@ -649,10 +764,14 @@ export default function CognitiveInvestigation({
           </div>
           {!event ? (
             <p className="ci-empty">
-              {linkedTarget
-                ? detail.isError
-                  ? `Referenced event unavailable · ${errorText(detail.error)}`
-                  : 'Loading referenced event…'
+              {target
+                ? matchingTargets.length > 1
+                  ? 'The linked identity occurs in multiple captured runs. Select the precise timeline record.'
+                  : !live
+                    ? 'Linked recorded event is outside the loaded evidence. Attach the matching run artifacts.'
+                    : detail.isError
+                      ? `Referenced event unavailable · ${errorText(detail.error)}`
+                      : 'Loading referenced event…'
                 : 'Select an event to inspect its source evidence.'}
             </p>
           ) : (
@@ -671,6 +790,32 @@ export default function CognitiveInvestigation({
                 record={event}
                 onEvent={followReference}
               />
+              {generation && (
+                <section className="ci-detail-section">
+                  <h4>Other records with the same context generation</h4>
+                  {generationRecords.length ? (
+                    <ul className="ci-reference-list">
+                      {generationRecords.map(item => (
+                        <li key={inspectionRecordKey(item)}>
+                          <button
+                            type="button"
+                            className="ci-inline-link"
+                            onClick={() => select(item)}
+                          >
+                            {item.record.producer} · {item.record.detail.kind} ·{' '}
+                            {item.record.outcome}
+                          </button>
+                          <code>{item.record.recordId}</code>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="ci-muted">
+                      No other matching generation records loaded.
+                    </p>
+                  )}
+                </section>
+              )}
               {receipt && live && (
                 <button
                   disabled={readback.isFetching}
