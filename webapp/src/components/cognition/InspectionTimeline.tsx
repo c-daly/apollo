@@ -28,6 +28,8 @@ export function InspectionTimeline({
   caseId: string
   compact?: boolean
 }) {
+  const mixedRuns =
+    new Set(records.map(item => item.record.correlation.runId ?? null)).size > 1
   return (
     <div
       className={`ci-timeline ${compact ? 'ci-timeline-compact' : ''}`}
@@ -63,6 +65,11 @@ export function InspectionTimeline({
                   `#${record.correlation.sequence} · `}
                 {item.owner}
               </small>
+              {mixedRuns && (
+                <small>
+                  {record.correlation.runId ?? 'Run identity unavailable'}
+                </small>
+              )}
             </div>
             <button
               style={{ gridColumn: lane + 2 }}

@@ -646,6 +646,26 @@ describe('cognitive investigation', () => {
     ])
     expect(recordedIdentity(known)).toBe('run-1')
     expect(recordedIdentity(mixed)).toMatch(/^capture-/)
+    const collision = await importRecordedInvestigation([
+      file('inspection.json', [
+        wire,
+        { ...wire, correlation: { ...wire.correlation, run_id: 'run-2' } },
+      ]),
+      file('readbacks.json', [
+        readback,
+        {
+          ...readback,
+          correlation: { ...readback.correlation, run_id: 'run-2' },
+        },
+      ]),
+    ])
+    expect(collision.sourceRunIds).toEqual(['run-1', 'run-2'])
+    expect(collision.records).toHaveLength(2)
+    expect(collision.readbacks.size).toBe(2)
+    expect(recordedIdentity(collision)).toMatch(/^capture-/)
+    expect(resolveRecordReference(collision.records, wire.record_id)).toEqual({
+      status: 'ambiguous',
+    })
     const updated = await importRecordedInvestigation([
       file('inspection.json', [{ ...wire, outcome: 'updated' }]),
     ])

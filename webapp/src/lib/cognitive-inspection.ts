@@ -147,16 +147,18 @@ function fetchWithTimeout(timeout: number): typeof fetch {
 function inspectionIdentityKey(
   owner: string,
   lifeId: string | null | undefined,
-  recordId: string
+  recordId: string,
+  runId: string | null | undefined
 ): string {
-  return JSON.stringify([owner, lifeId ?? null, recordId])
+  return JSON.stringify([owner, lifeId ?? null, recordId, runId ?? null])
 }
 
 export function inspectionRecordKey(item: ObservedRecord): string {
   return inspectionIdentityKey(
     item.owner,
     item.record.correlation.lifeId,
-    item.record.recordId
+    item.record.recordId,
+    item.record.correlation.runId
   )
 }
 
@@ -208,6 +210,7 @@ export type RecordedInvestigation = {
   readbacks: Map<string, InspectionReadback>
   sourceNames: string[]
   sourceBytes: number
+  sourceRunIds: (string | null)[]
   pageStatuses: string[]
   warnings: string[]
 }
@@ -235,7 +238,8 @@ export function mergeRecordedEvidence(
     const key = inspectionIdentityKey(
       'sophia',
       item.correlation.lifeId,
-      item.recordId
+      item.recordId,
+      item.correlation.runId
     )
     const previous = readbackMap.get(key)
     if (previous && JSON.stringify(previous) !== JSON.stringify(item))
@@ -336,6 +340,7 @@ export async function importRecordedInvestigation(
     readbacks: new Map(),
     sourceNames: [],
     sourceBytes: files.reduce((size, file) => size + file.size, 0),
+    sourceRunIds: [],
     pageStatuses: [],
     warnings: [],
   }
@@ -443,6 +448,17 @@ export async function importRecordedInvestigation(
       return true
     })
   }
+  result.sourceRunIds = [
+    ...new Set([
+      ...result.records.map(item => item.record.correlation.runId ?? null),
+      ...readbacks.map(item => item.correlation.runId ?? null),
+    ]),
+  ]
+  if (!result.run && result.sourceRunIds.length > 1) {
+    result.warnings.push(
+      'Mixed or unscoped run identities are retained as a separate tab-local capture.'
+    )
+  }
   const merged = mergeRecordedEvidence(result.records, readbacks)
   return {
     ...result,
@@ -467,14 +483,24 @@ export function recordsForCase(records: ObservedRecord[], caseId: string) {
   const conversations = new Set(
     records
       .filter(item => item.record.correlation.caseId === caseId)
-      .map(item => item.record.correlation.conversationId)
-      .filter(Boolean)
+      .filter(item => item.record.correlation.conversationId)
+      .map(item =>
+        JSON.stringify([
+          item.record.correlation.runId ?? null,
+          item.record.correlation.conversationId,
+        ])
+      )
   )
   return records.filter(
     item =>
       item.record.correlation.caseId === caseId ||
       (item.record.correlation.conversationId &&
-        conversations.has(item.record.correlation.conversationId))
+        conversations.has(
+          JSON.stringify([
+            item.record.correlation.runId ?? null,
+            item.record.correlation.conversationId,
+          ])
+        ))
   )
 }
 
@@ -494,7 +520,9 @@ export function recordedReadback(
             candidate.record.correlation.eventId ===
               item.record.correlation.eventId &&
             candidate.record.correlation.lifeId ===
-              item.record.correlation.lifeId
+              item.record.correlation.lifeId &&
+            (candidate.record.correlation.runId ?? null) ===
+              (item.record.correlation.runId ?? null)
         )
   return receipt
     ? investigation.readbacks.get(inspectionRecordKey(receipt))

@@ -14,6 +14,7 @@ export type RecordTarget = {
   owner: string
   recordId: string
   lifeId?: string
+  runId?: string
 }
 
 export type ParamChanges = Record<string, string | undefined>
@@ -42,6 +43,7 @@ export function recordTarget(
     owner,
     recordId,
     lifeId: params.get(`${source}_record_life`) || undefined,
+    runId: params.get(`${source}_record_run`) || undefined,
   }
 }
 
@@ -53,6 +55,7 @@ export function targetParams(
     [`${source}_owner`]: target?.owner,
     [`${source}_record`]: target?.recordId,
     [`${source}_record_life`]: target?.lifeId,
+    [`${source}_record_run`]: target?.runId,
   }
 }
 
@@ -61,6 +64,7 @@ export function targetForRecord(item: ObservedRecord): RecordTarget {
     owner: item.owner,
     recordId: item.record.recordId,
     lifeId: item.record.correlation.lifeId ?? undefined,
+    runId: item.record.correlation.runId ?? undefined,
   }
 }
 
@@ -86,7 +90,11 @@ export function resolveRecordReference(
   if (
     new Set(
       matches.map(item =>
-        JSON.stringify([item.owner, item.record.correlation.lifeId])
+        JSON.stringify([
+          item.owner,
+          item.record.correlation.lifeId,
+          item.record.correlation.runId,
+        ])
       )
     ).size !== 1
   )
@@ -104,12 +112,8 @@ export function resolveRecordReference(
 /** Use the canonical run identity where available. Anonymous captures get a tab-local ID. */
 export function recordedIdentity(value: RecordedInvestigation): string {
   if (value.run) return value.run.manifest.runId
-  const runIds = new Set([
-    ...value.records.map(item => item.record.correlation.runId),
-    ...[...value.readbacks.values()].map(item => item.correlation.runId),
-  ])
-  const first = [...runIds][0]
-  if (runIds.size === 1 && first) return first
+  const [first] = value.sourceRunIds
+  if (value.sourceRunIds.length === 1 && first) return first
   return `capture-${Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, '0')).join('')}`
 }
 
@@ -153,6 +157,9 @@ export function combineRecorded(
     run: next.run ?? previous.run,
     sourceNames: [...previous.sourceNames, ...next.sourceNames],
     sourceBytes,
+    sourceRunIds: [
+      ...new Set([...previous.sourceRunIds, ...next.sourceRunIds]),
+    ],
     pageStatuses: [
       ...new Set([...previous.pageStatuses, ...next.pageStatuses]),
     ],

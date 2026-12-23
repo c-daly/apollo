@@ -323,13 +323,15 @@ export default function CognitiveInvestigation({
       (!stageFilter || inspectionLane(item.record) === stageFilter) &&
       (!ownerFilter || item.record.producer === ownerFilter)
   )
-  const selected = records.find(
+  const matchingTargets = records.filter(
     item =>
       target &&
       item.owner === target.owner &&
       item.record.recordId === target.recordId &&
-      (item.record.correlation.lifeId ?? undefined) === target.lifeId
+      (item.record.correlation.lifeId ?? undefined) === target.lifeId &&
+      (!target.runId || item.record.correlation.runId === target.runId)
   )
+  const selected = matchingTargets.length === 1 ? matchingTargets[0] : undefined
   const selectedKey = selected ? inspectionRecordKey(selected) : null
   const detail = useQuery({
     queryKey: ['cognition', 'event', target],
@@ -340,7 +342,7 @@ export default function CognitiveInvestigation({
         ? client.event(selected)
         : client.eventById(target.owner, target.recordId, target.lifeId)
     },
-    enabled: live && !!target,
+    enabled: live && !!target && matchingTargets.length < 2,
     retry: false,
     refetchOnMount: follow,
     refetchOnWindowFocus: follow,
@@ -356,6 +358,8 @@ export default function CognitiveInvestigation({
           recordedContextGeneration(item.record) === generation &&
           item.record.correlation.conversationId ===
             event?.correlation.conversationId &&
+          (item.record.correlation.runId ?? null) ===
+            (event?.correlation.runId ?? null) &&
           !(
             item.record.recordId === event?.recordId &&
             item.owner === event?.producer
@@ -373,7 +377,9 @@ export default function CognitiveInvestigation({
             item.record.detail.kind === 'receipt' &&
             item.record.correlation.eventId &&
             item.record.correlation.eventId === event?.correlation.eventId &&
-            item.record.correlation.lifeId === event?.correlation.lifeId
+            item.record.correlation.lifeId === event?.correlation.lifeId &&
+            (item.record.correlation.runId ?? null) ===
+              (event?.correlation.runId ?? null)
         )?.record
   const readbackKey = receipt
     ? inspectionRecordKey({ owner: 'sophia', record: receipt })
@@ -748,11 +754,13 @@ export default function CognitiveInvestigation({
           {!event ? (
             <p className="ci-empty">
               {target
-                ? !live
-                  ? 'Linked recorded event is outside the loaded evidence. Attach the matching run artifacts.'
-                  : detail.isError
-                    ? `Referenced event unavailable · ${errorText(detail.error)}`
-                    : 'Loading referenced event…'
+                ? matchingTargets.length > 1
+                  ? 'The linked identity occurs in multiple captured runs. Select the precise timeline record.'
+                  : !live
+                    ? 'Linked recorded event is outside the loaded evidence. Attach the matching run artifacts.'
+                    : detail.isError
+                      ? `Referenced event unavailable · ${errorText(detail.error)}`
+                      : 'Loading referenced event…'
                 : 'Select an event to inspect its source evidence.'}
             </p>
           ) : (
