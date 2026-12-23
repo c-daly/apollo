@@ -53,12 +53,6 @@ start_infra() {
     log_info "Ensuring Neo4j/Milvus/Redis/SHACL containers are running..."
     docker compose -f "${DOCKER_COMPOSE_FILE}" up -d neo4j milvus-standalone redis shacl-validation
 
-    # Start OTel observability stack
-    local otel_compose="${LOGOS_ROOT}/infra/docker-compose.otel.yml"
-    if [[ -f "${otel_compose}" ]]; then
-        log_info "Starting OTel observability stack..."
-        docker compose -f "${otel_compose}" up -d 2>/dev/null &&             log_success "OTel stack started (Collector, Tempo, Grafana)" ||             log_warn "OTel stack failed to start (traces will not be collected)"
-    fi
 }
 
 start_hermes() {
@@ -75,7 +69,7 @@ start_hermes() {
         (
             cd "${HERMES_ROOT}"
             poetry install >/dev/null
-            nohup poetry run hermes >/tmp/hermes.log 2>&1 &
+            OTEL_SERVICE_NAME="${HERMES_OTEL_SERVICE_NAME:-hermes}" nohup poetry run hermes >/tmp/hermes.log 2>&1 &
             echo $! > "${HERMES_PID_FILE}"
         )
         log_success "Hermes started."
@@ -124,8 +118,8 @@ show_status() {
     if [[ "$web_status" == "running"* ]]; then
         echo -e "${GREEN}$web_status${NC}"
     else
-        if lsof -Pi :${WEBAPP_PORT:-3000} -sTCP:LISTEN -t >/dev/null ; then
-             echo -e "${GREEN}Running (Port ${WEBAPP_PORT:-3000} open, no PID file)${NC}"
+        if lsof -Pi :${WEBAPP_PORT:-3010} -sTCP:LISTEN -t >/dev/null ; then
+             echo -e "${YELLOW}Port ${WEBAPP_PORT:-3010} occupied (unowned process)${NC}"
         else
              echo -e "${RED}$web_status${NC}"
         fi
@@ -160,26 +154,6 @@ stop_all() {
             log_success "Stopped Apollo Webapp ($pid)"
         fi
         rm -f "${APOLLO_WEB_PID_FILE}"
-    fi
-
-    # Cleanup orphans on ports
-    local web_port="${WEBAPP_PORT:-3000}"
-    if lsof -Pi :$web_port -sTCP:LISTEN -t >/dev/null ; then
-        log_warn "Port $web_port still in use (orphan process?). Killing..."
-        lsof -Pi :$web_port -sTCP:LISTEN -t | xargs kill
-    fi
-
-    local api_port="${APOLLO_PORT:-8082}"
-    if lsof -Pi :$api_port -sTCP:LISTEN -t >/dev/null ; then
-        log_warn "Port $api_port still in use (orphan process?). Killing..."
-        lsof -Pi :$api_port -sTCP:LISTEN -t | xargs kill
-    fi
-
-    # Stop OTel observability stack
-    local otel_compose="${LOGOS_ROOT}/infra/docker-compose.otel.yml"
-    if [[ -f "${otel_compose}" ]]; then
-        log_info "Stopping OTel observability stack..."
-        docker compose -f "${otel_compose}" down 2>/dev/null || true
     fi
 
     log_info "Stopping Docker infra..."

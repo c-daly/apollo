@@ -13,6 +13,7 @@ from apollo.sdk import (
     ServiceResponse,
     build_hermes_sdk,
     execute_hermes_call,
+    trace_headers,
 )
 
 
@@ -41,6 +42,7 @@ class HermesClient:
             lambda: self._sdk.default.embed_text(
                 request,
                 _request_timeout=self.timeout,
+                _headers=trace_headers(),
             ),
         )
         return HermesResponse(success=success, data=data, error=error)
@@ -56,7 +58,9 @@ class HermesClient:
             lambda: self._sdk.default.llm_generate(  # noqa: PLC0415
                 request,
                 _request_timeout=self.timeout,
-                **({"_headers": {"X-Request-ID": request_id}} if request_id else {}),
+                _headers=trace_headers(
+                    {"X-Request-ID": request_id} if request_id else None
+                ),
             ),
         )
         return HermesResponse(success=success, data=data, error=error)
@@ -69,6 +73,7 @@ class HermesClient:
                 "HEAD",
                 f"{self.base_url}/health",
                 timeout=min(5, self.timeout),
+                headers=trace_headers(),
                 preload_content=False,
             )
             return 200 <= getattr(response, "status", 500) < 300

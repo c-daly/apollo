@@ -24,13 +24,20 @@ from apollo.client.hermes_client import HermesClient, HermesResponse
 from apollo.client.persona_client import PersonaClient
 from apollo.client.hcg_query_client import HCGQueryClient, HCGQueryError
 from apollo.config.settings import ApolloConfig, PersonaApiConfig
-from apollo.sdk import _normalize_base_url
-
-import os
+from apollo.sdk import _normalize_base_url, trace_headers
 
 try:
-    from logos_observability import setup_telemetry, get_tracer
+    from logos_config import load_env_file
+    from logos_observability import (
+        setup_service_telemetry,
+        flush_telemetry,
+        get_tracer,
+        get_meter,
+    )
 
+    _cli_invocations = get_meter("apollo.cli").create_counter(
+        "apollo.cli.invocations", unit="{invocation}"
+    )
     _OTEL_AVAILABLE = True
 except ImportError:
 
@@ -61,19 +68,12 @@ except ImportError:
     def get_tracer(name: str) -> _NoopTracer:  # type: ignore[misc]
         return _NoopTracer()
 
-    setup_telemetry = None  # type: ignore[assignment]
+    setup_service_telemetry = None  # type: ignore[assignment]
+    flush_telemetry = None  # type: ignore[assignment]
     _OTEL_AVAILABLE = False
 
 console = Console()
 
-# Initialize OTel for CLI
-if _OTEL_AVAILABLE:
-    otlp_endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
-    setup_telemetry(
-        service_name=os.getenv("OTEL_SERVICE_NAME", "apollo-cli"),
-        export_to_console=os.getenv("OTEL_CONSOLE_EXPORT", "false").lower() == "true",
-        otlp_endpoint=otlp_endpoint,
-    )
 cli_tracer = get_tracer("apollo.cli")
 
 DEFAULT_CHAT_SYSTEM_PROMPT = (
@@ -96,6 +96,10 @@ def cli(ctx: click.Context) -> None:
     # Load configuration and store in context
     ctx.ensure_object(dict)
     config = ApolloConfig.load()
+    if _OTEL_AVAILABLE:
+        setup_service_telemetry("apollo-cli", env=load_env_file())
+        ctx.call_on_close(flush_telemetry)
+        _cli_invocations.add(1, {"command": ctx.invoked_subcommand or "unknown"})
     ctx.obj["config"] = config
     ctx.obj["client"] = SophiaClient(config.sophia)
     ctx.obj["hermes"] = HermesClient(config.hermes)
@@ -330,7 +334,7 @@ def goal(ctx: click.Context, description: Optional[str], priority: str) -> None:
 def plan(ctx: click.Context, goal: Optional[str]) -> None:
     """Invoke the Sophia planner with a goal description."""
     with cli_tracer.start_as_current_span("apollo.cli.plan") as span:
-        span.set_attribute("plan.goal", (goal or "")[:200])
+        span.set_attribute("plan.goal_length", len(goal or ""))
 
         if not goal:
             console.print(
@@ -1046,7 +1050,7 @@ def _emit_llm_telemetry(
         requests.post(
             url,
             json=payload,
-            headers=headers,
+            headers=trace_headers(headers),
             timeout=persona_config.timeout,
         )
     except requests.RequestException as exc:

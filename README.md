@@ -312,6 +312,22 @@ Apollo supports configuration through environment variables (recommended) or YAM
 
 The `start_demo.sh` script will automatically source this `.env` file and validate the environment before starting services.
 
+### Observability
+
+Start the shared [logos-otel](https://github.com/c-daly/logos-otel) stack
+independently. The API and CLI default to `http://localhost:4317` and service
+identities `apollo-api` and `apollo-cli`. Use `OTEL_SDK_DISABLED=true` to disable
+the SDK or an empty `OTEL_EXPORTER_OTLP_ENDPOINT` to disable network export.
+Test containers are disabled by default. For an export trial, set
+`OTEL_SDK_DISABLED=false` and supply a collector address reachable from the
+container.
+
+The ordinary `run_apollo.sh` launcher defaults the web dashboard to port 3010
+so it can coexist with Grafana on port 3000. `WEBAPP_PORT` overrides the port.
+Set `SOPHIA_OTEL_SERVICE_NAME` and `HERMES_OTEL_SERVICE_NAME` to override the
+identities of peer services launched by that script. The CLI flushes queued
+telemetry when a command closes.
+
 ### Python CLI Configuration (Legacy)
 
 You can also use a `config.yaml` file, though environment variables are preferred for consistency across the stack.

@@ -14,6 +14,7 @@ from apollo.sdk import (
     SophiaSDK,
     build_sophia_sdk,
     execute_sophia_call,
+    trace_headers,
 )
 
 
@@ -63,6 +64,7 @@ class SophiaClient:
                 limit=limit,
                 model_type=model_type,
                 _request_timeout=self.timeout,
+                _headers=trace_headers(),
             ),
         )
         return SophiaResponse(success=success, data=data, error=error)
@@ -145,6 +147,7 @@ class SophiaClient:
             lambda: self._sdk.planning.run_simulation(
                 request,
                 _request_timeout=self.timeout,
+                _headers=trace_headers(),
             ),
         )
         return SophiaResponse(success=success, data=data, error=error)
@@ -155,7 +158,8 @@ class SophiaClient:
             self._sdk,
             "performing health check",
             lambda: self._sdk.system.health_check(
-                _request_timeout=min(5, self.timeout)
+                _request_timeout=min(5, self.timeout),
+                _headers=trace_headers(),
             ),
         )
         return success
@@ -170,6 +174,7 @@ class SophiaClient:
             lambda: self._sdk.planning.create_plan(
                 request,
                 _request_timeout=self.timeout,
+                _headers=trace_headers(),
             ),
         )
         return SophiaResponse(success=success, data=data, error=error)

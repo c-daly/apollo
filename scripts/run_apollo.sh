@@ -74,11 +74,11 @@ start_sophia() {
         poetry install --sync -E otel
 
         if [ "$DETACH" = true ]; then
-            SOPHIA_API_TOKEN="${SOPHIA_API_TOKEN}" nohup poetry run uvicorn sophia.api.app:app --host 0.0.0.0 --port "${SOPHIA_PORT}" >/tmp/sophia.log 2>&1 &
+            OTEL_SERVICE_NAME="${SOPHIA_OTEL_SERVICE_NAME:-sophia}" SOPHIA_API_TOKEN="${SOPHIA_API_TOKEN}" nohup poetry run uvicorn sophia.api.app:app --host 0.0.0.0 --port "${SOPHIA_PORT}" >/tmp/sophia.log 2>&1 &
             SOPHIA_PID=$!
             echo $SOPHIA_PID > "${SOPHIA_PID_FILE}"
         else
-            SOPHIA_API_TOKEN="${SOPHIA_API_TOKEN}" poetry run uvicorn sophia.api.app:app --host 0.0.0.0 --port "${SOPHIA_PORT}" >/tmp/sophia.log 2>&1 &
+            OTEL_SERVICE_NAME="${SOPHIA_OTEL_SERVICE_NAME:-sophia}" SOPHIA_API_TOKEN="${SOPHIA_API_TOKEN}" poetry run uvicorn sophia.api.app:app --host 0.0.0.0 --port "${SOPHIA_PORT}" >/tmp/sophia.log 2>&1 &
             SOPHIA_PID=$!
             echo $SOPHIA_PID > "${SOPHIA_PID_FILE}"
         fi
@@ -114,11 +114,11 @@ start_hermes() {
         poetry install --sync -E otel
 
         if [ "$DETACH" = true ]; then
-            HERMES_PORT="${HERMES_PORT}" HERMES_LLM_API_KEY="${HERMES_LLM_API_KEY}" SOPHIA_API_KEY="${SOPHIA_API_KEY}" SOPHIA_HOST="${SOPHIA_HOST}" SOPHIA_PORT="${SOPHIA_PORT}" nohup poetry run python -m hermes.main >/tmp/hermes.log 2>&1 &
+            OTEL_SERVICE_NAME="${HERMES_OTEL_SERVICE_NAME:-hermes}" HERMES_PORT="${HERMES_PORT}" HERMES_LLM_API_KEY="${HERMES_LLM_API_KEY}" SOPHIA_API_KEY="${SOPHIA_API_KEY}" SOPHIA_HOST="${SOPHIA_HOST}" SOPHIA_PORT="${SOPHIA_PORT}" nohup poetry run python -m hermes.main >/tmp/hermes.log 2>&1 &
             HERMES_PID=$!
             echo $HERMES_PID > "${HERMES_PID_FILE}"
         else
-            HERMES_PORT="${HERMES_PORT}" HERMES_LLM_API_KEY="${HERMES_LLM_API_KEY}" SOPHIA_API_KEY="${SOPHIA_API_KEY}" SOPHIA_HOST="${SOPHIA_HOST}" SOPHIA_PORT="${SOPHIA_PORT}" poetry run python -m hermes.main >/tmp/hermes.log 2>&1 &
+            OTEL_SERVICE_NAME="${HERMES_OTEL_SERVICE_NAME:-hermes}" HERMES_PORT="${HERMES_PORT}" HERMES_LLM_API_KEY="${HERMES_LLM_API_KEY}" SOPHIA_API_KEY="${SOPHIA_API_KEY}" SOPHIA_HOST="${SOPHIA_HOST}" SOPHIA_PORT="${SOPHIA_PORT}" poetry run python -m hermes.main >/tmp/hermes.log 2>&1 &
             HERMES_PID=$!
             echo $HERMES_PID > "${HERMES_PID_FILE}"
         fi
@@ -166,7 +166,7 @@ start_webapp() {
             rm -f "${APOLLO_WEB_PID_FILE}"
         fi
 
-        WEBAPP_PORT="${WEBAPP_PORT:-3000}"
+        WEBAPP_PORT="${WEBAPP_PORT:-3010}"
         log_info "Starting Vite dev server on port ${WEBAPP_PORT}..."
 
         # Generate the webapp's Vite env so the dashboard can reach Sophia
@@ -213,11 +213,11 @@ EOF
         fi
 
         if [ "$DETACH" = true ]; then
-            nohup npm run dev -- --port "${WEBAPP_PORT}" >/tmp/apollo-webapp.log 2>&1 &
+            nohup npm run dev -- --port "${WEBAPP_PORT}" --strictPort >/tmp/apollo-webapp.log 2>&1 &
             WEB_PID=$!
             echo $WEB_PID > "${APOLLO_WEB_PID_FILE}"
         else
-            npm run dev -- --port "${WEBAPP_PORT}" >/tmp/apollo-webapp.log 2>&1 &
+            npm run dev -- --port "${WEBAPP_PORT}" --strictPort >/tmp/apollo-webapp.log 2>&1 &
             WEB_PID=$!
             echo $WEB_PID > "${APOLLO_WEB_PID_FILE}"
         fi

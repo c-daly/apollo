@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 import requests
 
 from apollo.config.settings import PersonaApiConfig
-from apollo.sdk import ServiceResponse
+from apollo.sdk import ServiceResponse, trace_headers
 
 
 class PersonaClient:
@@ -94,7 +94,7 @@ class PersonaClient:
                 method,
                 url,
                 timeout=self.timeout,
-                headers=self._headers,
+                headers=trace_headers(self._headers),
                 **kwargs,
             )
             response.raise_for_status()
