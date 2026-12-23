@@ -122,7 +122,6 @@ function References({
               id={ref.id}
               lifeId={ref.lifeId ?? undefined}
               owner={
-                ref.lifeId ||
                 ref.relation === 'cached_query' ||
                 ref.relation === 'cached_support'
                   ? 'sophia'
@@ -391,10 +390,22 @@ export function InspectionEvidence({
             <ul className="ci-reference-list">
               {detail.evidence.map(e => (
                 <li key={e.eventId}>
-                  <EventLink id={e.eventId} onEvent={onEvent} />
+                  <EventLink
+                    id={e.eventId}
+                    lifeId={c.lifeId ?? undefined}
+                    owner={record.producer === 'sophia' ? 'sophia' : undefined}
+                    onEvent={onEvent}
+                  />
                   <span className="ci-tag">Sequence {e.sequence}</span>
                   {e.proposalEventId && (
-                    <EventLink id={e.proposalEventId} onEvent={onEvent} />
+                    <EventLink
+                      id={e.proposalEventId}
+                      lifeId={c.lifeId ?? undefined}
+                      owner={
+                        record.producer === 'sophia' ? 'sophia' : undefined
+                      }
+                      onEvent={onEvent}
+                    />
                   )}
                   <code className="ci-digest">{e.wholeDigest}</code>
                   {e.materialMembersDigest && (
@@ -418,13 +429,22 @@ export function InspectionEvidence({
           {detail.contribution && (
             <div className="ci-contribution">
               <h5>Actual decoded contribution</h5>
-              <EventLink id={detail.contribution.eventId} onEvent={onEvent} />
+              <EventLink
+                id={detail.contribution.eventId}
+                lifeId={c.lifeId ?? undefined}
+                owner={record.producer === 'sophia' ? 'sophia' : undefined}
+                onEvent={onEvent}
+              />
               <Fields
                 values={[
                   [
                     'Annotation event',
                     <EventLink
                       id={detail.contribution.annotationEventId}
+                      lifeId={c.lifeId ?? undefined}
+                      owner={
+                        record.producer === 'sophia' ? 'sophia' : undefined
+                      }
                       onEvent={onEvent}
                     />,
                   ],

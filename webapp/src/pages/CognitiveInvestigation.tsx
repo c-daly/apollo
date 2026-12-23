@@ -30,7 +30,7 @@ import {
 import {
   changeParams,
   combineRecorded,
-  findRecordReference,
+  resolveRecordReference,
   recordedIdentity,
   recordTarget,
   targetForRecord,
@@ -395,26 +395,26 @@ export default function CognitiveInvestigation({
     lifeId?: string,
     owner?: InspectionOwner
   ) {
-    const item = findRecordReference(records, id, lifeId, owner)
-    if (item) {
-      select(item)
+    const resolved = resolveRecordReference(records, id, lifeId, owner)
+    if (resolved.status === 'found') {
+      select(resolved.item)
       return true
     }
-    if (!live || !event) return false
+    if (!live || resolved.status === 'ambiguous') return false
+    // These exact record namespaces are emitted by Sophia's inspection API.
+    const knownOwner =
+      owner ??
+      (['graph-step:', 'delivery-stage:', 'operation-stage:'].some(prefix =>
+        id.startsWith(prefix)
+      )
+        ? 'sophia'
+        : undefined)
+    if (!knownOwner) return false
     updateParams(
       targetParams('live', {
-        owner:
-          owner ??
-          (lifeId ||
-          id.startsWith('graph-step:') ||
-          id.startsWith('delivery-stage:') ||
-          id.startsWith('operation-stage:')
-            ? 'sophia'
-            : event.producer === 'hermes'
-              ? 'hermes'
-              : 'sophia'),
+        owner: knownOwner,
         recordId: id,
-        lifeId: lifeId ?? event.correlation.lifeId ?? undefined,
+        lifeId: lifeId ?? (knownOwner === 'sophia' ? scope.lifeId : undefined),
       })
     )
     return true

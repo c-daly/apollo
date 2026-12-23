@@ -32,7 +32,7 @@ import {
 } from '../lib/cognitive-inspection'
 import {
   combineRecorded,
-  findRecordReference,
+  resolveRecordReference,
   recordedIdentity,
 } from '../lib/investigation-navigation'
 import CognitiveInvestigation from './CognitiveInvestigation'
@@ -270,6 +270,63 @@ describe('cognitive investigation', () => {
       )
     )
     expect(await within(panel).findByText('queued')).toBeTruthy()
+  })
+
+  it('never fetches a guessed owner for an ambiguous or unqualified missing live link', async () => {
+    const client = ownerClient()
+    const collision: InspectionRecord = {
+      ...receipt,
+      recordId: 'collision',
+      correlation: { ...correlation, eventId: 'collision' },
+      detail: { kind: 'receipt', status: 'committed', role: 'processing' },
+    }
+    client.timeline.mockImplementation(async owner => ({
+      records:
+        owner === 'sophia'
+          ? [receipt, collision]
+          : [{ ...collision, producer: 'hermes' }],
+      availability: 'available',
+      highWatermark: 2,
+    }))
+    client.event.mockImplementation(async () => ({
+      ...association,
+      references: [
+        { kind: 'event', id: 'collision' },
+        { kind: 'event', id: 'unqualified-missing' },
+      ],
+    }))
+    mount(client)
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('button', { name: /processing committed/ })
+      ).toHaveLength(2)
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: /association query committed/ })
+    )
+    const panel = screen.getByRole('complementary', {
+      name: 'Selected event evidence',
+    })
+    await within(panel).findByText('Association decision')
+    fireEvent.click(within(panel).getByRole('button', { name: 'collision' }))
+    expect(
+      within(panel).getByText(/could not be resolved uniquely/)
+    ).toBeTruthy()
+    fireEvent.click(
+      within(panel).getByRole('button', {
+        name: 'unqualified-missing',
+      })
+    )
+    expect(
+      within(panel).getAllByText(/could not be resolved uniquely/)
+    ).toHaveLength(2)
+    expect(client.eventById).not.toHaveBeenCalled()
+    expect(
+      new URL(
+        screen.getByTestId('location').textContent!,
+        'https://example.test'
+      ).searchParams.get('live_record')
+    ).toBe('e1')
   })
 
   it('loads recorded events and retained material without querying their live owners', async () => {
@@ -600,16 +657,72 @@ describe('cognitive investigation', () => {
       combineRecorded({ ...known, sourceBytes: MAX_RECORDED_BYTES }, updated)
     ).toThrow(/128 MiB/)
     expect(
-      findRecordReference(
+      resolveRecordReference(
         [
           known.records[0],
           {
             owner: 'hermes',
-            record: { ...known.records[0].record, producer: 'hermes' },
+            record: {
+              ...known.records[0].record,
+              producer: 'hermes',
+              recordId: 'hermes-record',
+              correlation: {
+                ...known.records[0].record.correlation,
+                eventId: 'e1:receipt',
+              },
+            },
           },
         ],
         'e1:receipt'
       )
-    ).toBeUndefined()
+    ).toEqual({ status: 'ambiguous' })
+    expect(resolveRecordReference(known.records, 'missing')).toEqual({
+      status: 'missing',
+    })
+  })
+
+  it('reports same-selection capture conflicts and does not overwrite valid readback with a foreign run', async () => {
+    const result = await importRecordedInvestigation([
+      file('baseline.json', baseline),
+      file('inspection.json', [wire, { ...wire, outcome: 'updated' }]),
+      file('readbacks.json', [
+        readback,
+        { ...readback, content: 'later material' },
+        {
+          ...readback,
+          content: 'foreign',
+          correlation: { ...readback.correlation, run_id: 'foreign-run' },
+        },
+      ]),
+    ])
+    expect(result.records).toHaveLength(1)
+    expect(result.records[0].record.outcome).toBe('updated')
+    expect([...result.readbacks.values()][0].content).toBe('later material')
+    expect(result.warnings.join(' ')).toMatch(/repeated record identities/)
+    expect(result.warnings.join(' ')).toMatch(/repeated readback identities/)
+    expect(result.warnings.join(' ')).toMatch(/different run ID/)
+    const prior = await importRecordedInvestigation([
+      file('baseline.json', {
+        ...baseline,
+        cases: [
+          {
+            case_id: 'old',
+            family_id: 'family',
+            capability_id: 'history',
+            intervention: 'actual',
+            outcome: 'passed',
+          },
+        ],
+      }),
+      file('inspection.json', [wire]),
+    ])
+    const next = await importRecordedInvestigation([
+      file('baseline.json', baseline),
+    ])
+    const merged = combineRecorded(prior, next)
+    expect(prior.run?.cases).toHaveLength(1)
+    expect(merged.run?.cases).toHaveLength(0)
+    expect(merged.records).toHaveLength(1)
+    expect(merged.warnings.join(' ')).toMatch(/different baseline for this run/)
   })
 })

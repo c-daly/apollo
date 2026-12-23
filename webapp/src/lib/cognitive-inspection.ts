@@ -144,8 +144,20 @@ function fetchWithTimeout(timeout: number): typeof fetch {
   }
 }
 
+function inspectionIdentityKey(
+  owner: string,
+  lifeId: string | null | undefined,
+  recordId: string
+): string {
+  return JSON.stringify([owner, lifeId ?? null, recordId])
+}
+
 export function inspectionRecordKey(item: ObservedRecord): string {
-  return `${item.owner}:${item.record.correlation.lifeId ?? ''}:${item.record.recordId}`
+  return inspectionIdentityKey(
+    item.owner,
+    item.record.correlation.lifeId,
+    item.record.recordId
+  )
 }
 
 export function recordTime(record: InspectionRecord): {
@@ -198,6 +210,52 @@ export type RecordedInvestigation = {
   sourceBytes: number
   pageStatuses: string[]
   warnings: string[]
+}
+
+/** Compare repeated captured identities before retaining the latest observation. */
+export function mergeRecordedEvidence(
+  records: ObservedRecord[],
+  readbacks: InspectionReadback[]
+): Pick<RecordedInvestigation, 'records' | 'readbacks' | 'warnings'> {
+  const recordMap = new Map<string, ObservedRecord>()
+  const readbackMap = new Map<string, InspectionReadback>()
+  let recordConflicts = 0
+  let readbackConflicts = 0
+  for (const item of records) {
+    const key = inspectionRecordKey(item)
+    const previous = recordMap.get(key)
+    if (
+      previous &&
+      JSON.stringify(previous.record) !== JSON.stringify(item.record)
+    )
+      recordConflicts++
+    recordMap.set(key, item)
+  }
+  for (const item of readbacks) {
+    const key = inspectionIdentityKey(
+      'sophia',
+      item.correlation.lifeId,
+      item.recordId
+    )
+    const previous = readbackMap.get(key)
+    if (previous && JSON.stringify(previous) !== JSON.stringify(item))
+      readbackConflicts++
+    readbackMap.set(key, item)
+  }
+  const warnings: string[] = []
+  if (recordConflicts)
+    warnings.push(
+      `${recordConflicts} repeated record identities have differing captured details. The latest attached details are displayed.`
+    )
+  if (readbackConflicts)
+    warnings.push(
+      `${readbackConflicts} repeated readback identities have differing captured material or availability. The latest attached readback is displayed.`
+    )
+  return {
+    records: orderedRecords([...recordMap.values()]),
+    readbacks: readbackMap,
+    warnings,
+  }
 }
 
 type JsonObject = Record<string, unknown>
@@ -281,6 +339,7 @@ export async function importRecordedInvestigation(
     pageStatuses: [],
     warnings: [],
   }
+  let readbacks: InspectionReadback[] = []
   if (
     result.sourceBytes > MAX_RECORDED_BYTES ||
     files.some(file => file.size > MAX_RECORDED_FILE_BYTES)
@@ -338,10 +397,7 @@ export async function importRecordedInvestigation(
           accepted++
         } else if (isWireReadback(item)) {
           const readback = InspectionReadbackFromJSON(item)
-          result.readbacks.set(
-            `sophia:${readback.correlation.lifeId ?? ''}:${readback.recordId}`,
-            readback
-          )
+          readbacks.push(readback)
           accepted++
         }
       }
@@ -360,7 +416,7 @@ export async function importRecordedInvestigation(
       )
     }
   }
-  if (!result.run && result.records.length === 0 && result.readbacks.size === 0)
+  if (!result.run && result.records.length === 0 && readbacks.length === 0)
     throw new Error(
       result.warnings.join(' ') ||
         'No baseline run or inspection records found.'
@@ -377,17 +433,22 @@ export async function importRecordedInvestigation(
     result.records = result.records.filter(
       item => item.record.correlation.runId === runId
     )
-    for (const [key, readback] of result.readbacks) {
+    readbacks = readbacks.filter(readback => {
       if (readback.correlation.runId !== runId) {
-        result.readbacks.delete(key)
         result.warnings.push(
           `Readback ${readback.recordId} has a missing or different run ID and was excluded.`
         )
+        return false
       }
-    }
+      return true
+    })
   }
-  result.records = orderedRecords(result.records)
-  return result
+  const merged = mergeRecordedEvidence(result.records, readbacks)
+  return {
+    ...result,
+    ...merged,
+    warnings: [...result.warnings, ...merged.warnings],
+  }
 }
 
 function readText(file: File): Promise<string> {

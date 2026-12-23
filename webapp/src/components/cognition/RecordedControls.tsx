@@ -2,7 +2,7 @@ import type {
   ObservedRecord,
   RecordedInvestigation,
 } from '../../lib/cognitive-inspection'
-import { findRecordReference } from '../../lib/investigation-navigation'
+import { resolveRecordReference } from '../../lib/investigation-navigation'
 
 export function RecordedControls({
   value,
@@ -132,20 +132,22 @@ export function RecordedControls({
                         'graph_step',
                         'experience',
                       ].includes(ref.kind)
-                        ? findRecordReference(
+                        ? resolveRecordReference(
                             value.records,
                             ref.id,
                             ref.lifeId ?? undefined
                           )
                         : undefined
+                      const target =
+                        item?.status === 'found' ? item.item : undefined
                       return (
                         <li key={refIndex}>
                           <span className="ci-tag">{String(ref.kind)}</span>
-                          {item ? (
+                          {target ? (
                             <button
                               type="button"
                               className="ci-inline-link"
-                              onClick={() => select(item)}
+                              onClick={() => select(target)}
                             >
                               {ref.id}
                             </button>

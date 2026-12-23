@@ -3,9 +3,8 @@ import type {
   RecordedInvestigation,
 } from './cognitive-inspection'
 import {
-  inspectionRecordKey,
   isInspectionOwner,
-  orderedRecords,
+  mergeRecordedEvidence,
   MAX_RECORDED_BYTES,
 } from './cognitive-inspection'
 
@@ -65,34 +64,41 @@ export function targetForRecord(item: ObservedRecord): RecordTarget {
   }
 }
 
-/** A cross-producer or cross-life ambiguous identity must remain unresolved. */
-export function findRecordReference(
+/** Distinguish a missing reference from a cross-producer or cross-life ambiguity. */
+export function resolveRecordReference(
   records: ObservedRecord[],
   id: string,
   lifeId?: string,
   owner?: string
-): ObservedRecord | undefined {
+):
+  | { status: 'found'; item: ObservedRecord }
+  | { status: 'missing' | 'ambiguous' } {
   const scope = records.filter(
     item =>
       (!owner || item.owner === owner) &&
       (!lifeId || item.record.correlation.lifeId === lifeId)
   )
-  const exact = scope.filter(item => item.record.recordId === id)
-  const candidates = exact.length
-    ? exact
-    : scope.filter(item => item.record.correlation.eventId === id)
+  const matches = scope.filter(
+    item =>
+      item.record.recordId === id || item.record.correlation.eventId === id
+  )
+  if (!matches.length) return { status: 'missing' }
   if (
     new Set(
-      candidates.map(item =>
+      matches.map(item =>
         JSON.stringify([item.owner, item.record.correlation.lifeId])
       )
     ).size !== 1
   )
-    return undefined
-  return (
-    candidates.find(item => item.record.detail.kind !== 'receipt') ??
-    candidates[0]
-  )
+    return { status: 'ambiguous' }
+  const exact = matches.filter(item => item.record.recordId === id)
+  const candidates = exact.length ? exact : matches
+  return {
+    status: 'found',
+    item:
+      candidates.find(item => item.record.detail.kind !== 'receipt') ??
+      candidates[0],
+  }
 }
 
 /** Use the canonical run identity where available. Anonymous captures get a tab-local ID. */
@@ -125,40 +131,31 @@ export function combineRecorded(
     throw new Error(
       'The attached run exceeds the local 128 MiB inspection limit. Forget the loaded run to replace its artifacts.'
     )
-  const byKey = new Map(
-    previous.records.map(item => [inspectionRecordKey(item), item])
-  )
-  const conflicts = next.records.filter(item => {
-    const prior = byKey.get(inspectionRecordKey(item))
-    return prior && JSON.stringify(prior.record) !== JSON.stringify(item.record)
-  }).length
   const warnings = [...previous.warnings, ...next.warnings]
-  if (conflicts)
+  if (
+    previous.run &&
+    next.run &&
+    JSON.stringify(previous.runWire ?? previous.run) !==
+      JSON.stringify(next.runWire ?? next.run)
+  ) {
     warnings.push(
-      `${conflicts} repeated record identities have differing captured details. The latest attached details are displayed.`
+      'A different baseline for this run was attached. The latest case results and run provenance replace the previous baseline. Earlier inspection captures remain loaded.'
     )
-  const readbackConflicts = [...next.readbacks].filter(([key, readback]) => {
-    const previousReadback = previous.readbacks.get(key)
-    return (
-      previousReadback &&
-      JSON.stringify(previousReadback) !== JSON.stringify(readback)
-    )
-  }).length
-  if (readbackConflicts)
-    warnings.push(
-      `${readbackConflicts} repeated readback identities have differing captured material or availability. The latest attached readback is displayed.`
-    )
+  }
+  const merged = mergeRecordedEvidence(
+    [...previous.records, ...next.records],
+    [...previous.readbacks.values(), ...next.readbacks.values()]
+  )
   return {
     ...previous,
     ...next,
+    ...merged,
     run: next.run ?? previous.run,
-    records: orderedRecords([...previous.records, ...next.records]),
-    readbacks: new Map([...previous.readbacks, ...next.readbacks]),
     sourceNames: [...previous.sourceNames, ...next.sourceNames],
     sourceBytes,
     pageStatuses: [
       ...new Set([...previous.pageStatuses, ...next.pageStatuses]),
     ],
-    warnings: [...new Set(warnings)],
+    warnings: [...new Set([...warnings, ...merged.warnings])],
   }
 }
