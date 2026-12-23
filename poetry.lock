@@ -1140,8 +1140,8 @@ urllib3 = ">=2.1.0,<3.0.0"
 [package.source]
 type = "git"
 url = "https://github.com/c-daly/logos.git"
-reference = "v0.7.2"
-resolved_reference = "7c50b3415eaf885637f2675081e417d745c35b3d"
+reference = "v0.7.6"
+resolved_reference = "e08f22b48162f918b97014e3876add3557828222"
 subdirectory = "sdk/python/hermes"
 
 [[package]]
@@ -1163,8 +1163,8 @@ urllib3 = ">=2.1.0,<3.0.0"
 [package.source]
 type = "git"
 url = "https://github.com/c-daly/logos.git"
-reference = "v0.7.2"
-resolved_reference = "7c50b3415eaf885637f2675081e417d745c35b3d"
+reference = "v0.7.6"
+resolved_reference = "e08f22b48162f918b97014e3876add3557828222"
 subdirectory = "sdk/python/sophia"
 
 [[package]]
@@ -2953,4 +2953,4 @@ otel = ["opentelemetry-api", "opentelemetry-exporter-otlp", "opentelemetry-instr
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.12"
-content-hash = "1913e6eb8487cd120d4a6575130ad090b020e06f2cb87dfa4efd457fa17eeabe"
+content-hash = "6ba94816cd81336e1db8902c8125312b9d097e1a402318c28f5344e421af780a"

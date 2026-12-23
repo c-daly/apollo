@@ -17,9 +17,9 @@ jobs:
       require_issue_linkage: false
 
   standard:
-    uses: c-daly/logos/.github/workflows/reusable-standard-ci.yml@ci/v2
+    uses: c-daly/logos/.github/workflows/reusable-standard-ci.yml@v0.7.6
     with:
-      check_foundry_alignment: true
+      require_foundry_digest: true
       python_versions: '["3.12"]'
       python_package_manager: 'poetry'
       python_command_prefix: 'poetry run '
