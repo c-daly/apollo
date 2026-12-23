@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
-import type { InspectionRecord, InspectionPage } from '@logos/sophia-sdk'
+import type { InspectionPage } from '@logos/sophia-sdk'
 import {
   InspectionEvidence,
   ReadbackEvidence,
@@ -12,124 +12,19 @@ import {
   importRecordedInvestigation,
   inspectionRecordKey,
   orderedRecords,
-  recordTime,
+  recordsForCase,
   type InspectionOwner,
   type InspectionScope,
   type ObservedRecord,
   type RecordedInvestigation,
 } from '../lib/cognitive-inspection'
+import { InspectionTimeline } from '../components/cognition/InspectionTimeline'
 import './CognitiveInvestigation.css'
 
 const MAX_LIVE_PAGES = 20
 
-const LANES = [
-  'Delivery',
-  'Experience',
-  'HCG / bindings',
-  'Association',
-  'Context',
-  'Body / maintenance',
-]
-
-function lane(record: InspectionRecord) {
-  switch (record.detail.kind) {
-    case 'delivery':
-      return 0
-    case 'graph':
-    case 'binding':
-      return 2
-    case 'association':
-      return 3
-    case 'context':
-      return 4
-    case 'body':
-    case 'maintenance':
-      return 5
-    case 'receipt':
-      if (
-        ['graph_annotation', 'graph_bound_annotation'].includes(
-          record.detail.role ?? ''
-        )
-      )
-        return 2
-      if (record.detail.role === 'association_query') return 3
-      return 1
-    default:
-      return 1
-  }
-}
-
-function displayKind(record: InspectionRecord) {
-  return record.detail.kind === 'receipt'
-    ? record.detail.role || 'receipt'
-    : record.detail.kind
-}
-
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : 'Request failed'
-}
-
-function Timeline({
-  records,
-  selected,
-  select,
-  caseId,
-}: {
-  records: ObservedRecord[]
-  selected: string | null
-  select: (item: ObservedRecord) => void
-  caseId: string
-}) {
-  return (
-    <div className="ci-timeline" aria-label="Cognitive events timeline">
-      <div className="ci-lane-head">
-        <span>Time / sequence</span>
-        {LANES.map(name => (
-          <span key={name}>{name}</span>
-        ))}
-      </div>
-      {records.length === 0 && (
-        <p className="ci-empty">No recorded events in the loaded scope.</p>
-      )}
-      {records.map(item => {
-        const record = item.record
-        const key = inspectionRecordKey(item)
-        const time = recordTime(record)
-        return (
-          <div
-            key={key}
-            className={`ci-timeline-row ${caseId && record.correlation.caseId === caseId ? 'ci-case-row' : ''}`}
-          >
-            <div className="ci-time">
-              <time>{time.value?.toISOString().slice(11, 23) ?? '—'}</time>
-              <small>{time.basis}</small>
-              <small>
-                {record.correlation.sequence != null &&
-                  `#${record.correlation.sequence} · `}
-                {item.owner}
-              </small>
-            </div>
-            <button
-              style={{ gridColumn: lane(record) + 2 }}
-              type="button"
-              className={`ci-event ci-lane-${lane(record)} ${key === selected ? 'ci-event-selected' : ''}`}
-              aria-pressed={key === selected}
-              onClick={() => select(item)}
-            >
-              <strong>{displayKind(record).replace(/_/g, ' ')}</strong>
-              <span>{record.outcome}</span>
-              {record.availability && record.availability !== 'available' && (
-                <small>{record.availability}</small>
-              )}
-              {record.correlation.caseId && (
-                <small>{record.correlation.caseId}</small>
-              )}
-            </button>
-          </div>
-        )
-      })}
-    </div>
-  )
 }
 
 function ScopePicker({
@@ -496,21 +391,10 @@ export default function CognitiveInvestigation({
         : []),
     ])
   }, [live, recorded, sophia.data, hermes.data, hermesEnabled])
-  const visibleRecords = useMemo(() => {
-    if (live || !caseId) return records
-    const conversations = new Set(
-      records
-        .filter(item => item.record.correlation.caseId === caseId)
-        .map(item => item.record.correlation.conversationId)
-        .filter(Boolean)
-    )
-    return records.filter(
-      item =>
-        item.record.correlation.caseId === caseId ||
-        (item.record.correlation.conversationId &&
-          conversations.has(item.record.correlation.conversationId))
-    )
-  }, [records, live, caseId])
+  const visibleRecords = useMemo(
+    () => (live ? records : recordsForCase(records, caseId)),
+    [records, live, caseId]
+  )
   const selected = records.find(
     item => inspectionRecordKey(item) === selectedKey
   )
@@ -752,7 +636,7 @@ export default function CognitiveInvestigation({
               conversation remain visible.
             </p>
           )}
-          <Timeline
+          <InspectionTimeline
             records={visibleRecords}
             selected={selectedKey}
             select={select}

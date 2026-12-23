@@ -446,3 +446,14 @@
     align-items: stretch;
   }
 }
+
+.ci-timeline-compact .ci-lane-head {
+  display: none;
+}
+.ci-timeline-compact .ci-timeline-row {
+  grid-template-columns: minmax(85px, 1fr) minmax(0, 2fr);
+  background-image: none;
+}
+.ci-timeline-compact .ci-event {
+  grid-column: 2 !important;
+}
