@@ -26,9 +26,13 @@ class _StubHermesClient:
     def __init__(self, response: _StubHermesResponse) -> None:
         self._response = response
         self.requests: List[Any] = []
+        self.request_ids: List[str | None] = []
 
-    def llm_generate(self, request: Any) -> _StubHermesResponse:
+    def llm_generate(
+        self, request: Any, request_id: str | None = None
+    ) -> _StubHermesResponse:
         self.requests.append(request)
+        self.request_ids.append(request_id)
         return self._response
 
 
@@ -93,6 +97,7 @@ def test_chat_stream_emits_chunks_and_persists_persona(monkeypatch) -> None:
         with client.stream("POST", "/api/chat/stream", json=payload) as response:
             assert response.status_code == 200
             events = _collect_sse_payloads(response)
+            assert response.headers["X-Request-ID"] == stub_client.request_ids[0]
 
     assert len(events) >= 2
     assert events[0]["type"] == "chunk"
@@ -100,6 +105,8 @@ def test_chat_stream_emits_chunks_and_persists_persona(monkeypatch) -> None:
     assert "".join(e["content"] for e in events if e["type"] == "chunk") == completion
     assert events[-1]["content"] == completion
     assert events[-1]["usage"] == hermes_payload["usage"]
+    assert events[-1]["request_id"] == stub_client.request_ids[0]
+    assert events[-1]["conversation_id"] == "conversation-1"
     assert len(stub_client.requests) == 1
     hermes_request = stub_client.requests[0]
     forwarded_metadata = {
@@ -139,6 +146,8 @@ def test_chat_stream_handles_hermes_failure(monkeypatch) -> None:
     assert status_code == 200
     assert events and events[0]["type"] == "error"
     assert "Hermes unavailable" in events[0]["message"]
+    assert events[0]["request_id"] == stub_client.request_ids[0]
+    assert events[0]["conversation_id"] == stub_client.request_ids[0]
 
 
 def test_build_llm_request_requires_messages() -> None:

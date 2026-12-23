@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 import requests
 
 from apollo.config.settings import SophiaConfig
+from apollo.sdk import trace_headers
 
 
 class HCGQueryError(Exception):
@@ -50,7 +51,7 @@ class HCGQueryClient:
             response = requests.get(
                 url,
                 params=params,
-                headers=self._headers,
+                headers=trace_headers(self._headers),
                 timeout=self.timeout,
             )
         except requests.RequestException as exc:

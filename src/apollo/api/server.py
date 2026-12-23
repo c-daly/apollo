@@ -6,6 +6,7 @@ stream telemetry, and serve real-time diagnostics.
 
 import asyncio
 import contextlib
+import logging
 import json
 import os
 from collections import deque
@@ -55,10 +56,11 @@ from apollo.data.models import (
 )
 from logos_hermes_sdk.models.llm_message import LLMMessage
 from logos_hermes_sdk.models.llm_request import LLMRequest
+from apollo.sdk import trace_headers
 
 try:
-    from logos_observability import setup_telemetry, get_tracer
-    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+    from logos_config import load_env_file
+    from logos_observability import setup_service_telemetry, flush_telemetry, get_tracer
     from opentelemetry.trace import StatusCode
 
     tracer = get_tracer("apollo.api")
@@ -93,12 +95,16 @@ except ImportError:
         def start_as_current_span(self, name: str, **kw: Any) -> _NoopSpan:
             return _NoopSpan()
 
-    setup_telemetry = None  # type: ignore[assignment]
-    FastAPIInstrumentor = None  # type: ignore[assignment,misc]
+    setup_service_telemetry = None  # type: ignore[assignment]
+    flush_telemetry = None  # type: ignore[assignment]
     StatusCode = SimpleNamespace(ERROR=None, OK=None)  # type: ignore[assignment,misc]
     tracer = _NoopTracer()  # type: ignore[assignment]
     _OTEL_AVAILABLE = False
 
+try:
+    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+except ImportError:
+    FastAPIInstrumentor = None  # type: ignore[assignment,misc]
 
 # Global HCG client instance
 hcg_client: Optional[HCGClient] = None
@@ -317,17 +323,24 @@ diagnostics_manager = DiagnosticsManager()
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """FastAPI lifespan context manager."""
-    global hcg_client, diagnostics_task, persona_store, hermes_client
+    try:
+        if _OTEL_AVAILABLE:
+            setup_service_telemetry("apollo-api", env=load_env_file())
+            if FastAPIInstrumentor is None:
+                logging.getLogger(__name__).warning(
+                    "FastAPI telemetry instrumentation unavailable"
+                )
+        async with _service_lifespan(app):
+            yield
+    finally:
+        if _OTEL_AVAILABLE:
+            await asyncio.to_thread(flush_telemetry)
 
-    # Initialize OpenTelemetry
-    if _OTEL_AVAILABLE:
-        otlp_endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
-        setup_telemetry(
-            service_name=os.getenv("OTEL_SERVICE_NAME", "apollo-api"),
-            export_to_console=os.getenv("OTEL_CONSOLE_EXPORT", "false").lower()
-            == "true",
-            otlp_endpoint=otlp_endpoint,
-        )
+
+@asynccontextmanager
+async def _service_lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Own clients and the diagnostics poller for one application lifespan."""
+    global hcg_client, diagnostics_task, persona_store, hermes_client
 
     # Startup: Initialize HCG client
     config = ApolloConfig.load()
@@ -451,7 +464,7 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
-if _OTEL_AVAILABLE:
+if _OTEL_AVAILABLE and FastAPIInstrumentor is not None:
     FastAPIInstrumentor.instrument_app(app)
 
 # Configure CORS
@@ -475,6 +488,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
 )
 
 
@@ -742,6 +756,17 @@ async def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
     if not hermes_client:
         raise HTTPException(status_code=503, detail="Hermes client not configured")
 
+    metadata = _sanitize_metadata(dict(request.metadata or {}))
+    request_id = str(uuid4())
+    conversation_id = request_id
+    # Match Hermes' normalization so the browser can inspect the accepted scope.
+    for key in ("conversation_id", "session_id"):
+        value = metadata.get(key)
+        if isinstance(value, str) and value.strip():
+            conversation_id = value.strip()
+            break
+    correlation = {"request_id": request_id, "conversation_id": conversation_id}
+
     async def event_stream() -> AsyncGenerator[str, None]:
         with tracer.start_as_current_span("apollo.api.chat") as span:
             prompt_text = request.messages[-1].content if request.messages else ""
@@ -751,19 +776,20 @@ async def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
             if request.model:
                 span.set_attribute("chat.model", request.model)
 
-            metadata = _sanitize_metadata(dict(request.metadata or {}))
             start_time = time.perf_counter()
             try:
                 llm_request = _build_llm_request(request, metadata)
                 hermes_response = await asyncio.to_thread(
-                    hermes_client.llm_generate, llm_request
+                    hermes_client.llm_generate, llm_request, request_id=request_id
                 )
                 if not hermes_response.success or not hermes_response.data:
                     message = (
                         hermes_response.error
                         or "Hermes did not return a completion response."
                     )
-                    yield _sse_event({"type": "error", "message": message})
+                    yield _sse_event(
+                        {"type": "error", "message": message, **correlation}
+                    )
                     return
 
                 llm_payload = hermes_response.data
@@ -813,20 +839,23 @@ async def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
                         "type": "end",
                         "content": content,
                         "usage": usage,
+                        **correlation,
                     }
                 )
             except Exception as exc:  # noqa: BLE001
-                span.record_exception(exc)
-                span.set_status(StatusCode.ERROR, str(exc))
+                span.set_status(StatusCode.ERROR, type(exc).__name__)
                 await diagnostics_manager.record_log(
                     "error", f"Chat stream failed: {exc}"
                 )
-                yield _sse_event({"type": "error", "message": str(exc)})
+                yield _sse_event({"type": "error", "message": str(exc), **correlation})
 
     return StreamingResponse(
         event_stream(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache"},
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Request-ID": request_id,
+        },
     )
 
 
@@ -1239,7 +1268,6 @@ async def upload_media(
     """
     with tracer.start_as_current_span("apollo.api.media.upload") as span:
         span.set_attribute("media.content_type", media_type)
-        span.set_attribute("media.filename", file.filename or "unknown")
         # Server-side size validation - enforce 100 MB limit
         MAX_FILE_SIZE = 100 * 1024 * 1024  # 100 MB in bytes
 
@@ -1282,7 +1310,7 @@ async def upload_media(
                 f"{hermes_url}/ingest/media",
                 files=files,
                 data=data,
-                headers=headers,
+                headers=trace_headers(headers),
                 timeout=config.hermes.timeout,
             )
             response.raise_for_status()
@@ -1365,7 +1393,7 @@ async def list_media_samples(
         response = await app.state.http_client.get(
             f"{sophia_url}/media/samples",
             params=params,
-            headers={"Authorization": f"Bearer {sophia_token}"},
+            headers=trace_headers({"Authorization": f"Bearer {sophia_token}"}),
             timeout=config.sophia.timeout,
         )
         response.raise_for_status()
@@ -1411,7 +1439,7 @@ async def get_media_sample(sample_id: str) -> dict:
     try:
         response = await app.state.http_client.get(
             f"{sophia_url}/media/samples/{sample_id}",
-            headers={"Authorization": f"Bearer {sophia_token}"},
+            headers=trace_headers({"Authorization": f"Bearer {sophia_token}"}),
             timeout=config.sophia.timeout,
         )
         response.raise_for_status()
