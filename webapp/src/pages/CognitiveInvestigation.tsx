@@ -329,7 +329,8 @@ export default function CognitiveInvestigation({
       item.owner === target.owner &&
       item.record.recordId === target.recordId &&
       (item.record.correlation.lifeId ?? undefined) === target.lifeId &&
-      (!target.runId || item.record.correlation.runId === target.runId)
+      (target.runId === undefined ||
+        (item.record.correlation.runId ?? null) === target.runId)
   )
   const selected = matchingTargets.length === 1 ? matchingTargets[0] : undefined
   const selectedKey = selected ? inspectionRecordKey(selected) : null
@@ -436,7 +437,7 @@ export default function CognitiveInvestigation({
   function chooseRun(id: string) {
     updateParams({
       source: 'recorded',
-      run_id: id,
+      run_id: id || undefined,
       case_id: undefined,
       ...targetParams('recorded'),
     })
@@ -603,7 +604,8 @@ export default function CognitiveInvestigation({
           {runId && !recorded && (
             <p className="ci-warning">
               Linked run {runId} is not loaded in this tab. Reattach its
-              recorded artifacts to restore the selection.
+              recorded artifacts to restore the selection if it has a canonical
+              run identity.
             </p>
           )}
           <label className="ci-file">
@@ -630,15 +632,20 @@ export default function CognitiveInvestigation({
               value={recorded}
               caseId={caseId}
               setCaseId={id =>
-                updateParams({ case_id: id, ...targetParams('recorded') })
+                updateParams({
+                  case_id: id || undefined,
+                  ...targetParams('recorded'),
+                })
               }
               select={select}
             />
           )}
           <p className="ci-muted">
-            Recorded artifacts remain in this tab while navigating. A reopened
-            URL identifies the run and selection; reattach its artifacts after a
-            reload. Live diagnostic APIs are not queried in recorded mode.
+            Recorded artifacts remain in this tab while navigating. For a run
+            with a canonical ID, reattach its artifacts after a reload to
+            restore the linked selection. Mixed or unidentified captures have a
+            tab-local identity. Live diagnostic APIs are not queried in recorded
+            mode.
           </p>
         </section>
       )}
@@ -658,7 +665,9 @@ export default function CognitiveInvestigation({
               <select
                 aria-label="Producer"
                 value={ownerFilter}
-                onChange={e => updateParams({ owner: e.target.value })}
+                onChange={e =>
+                  updateParams({ owner: e.target.value || undefined })
+                }
               >
                 <option value="">All loaded producers</option>
                 {[
@@ -679,7 +688,9 @@ export default function CognitiveInvestigation({
               <select
                 aria-label="Stage"
                 value={stageFilter}
-                onChange={e => updateParams({ stage: e.target.value })}
+                onChange={e =>
+                  updateParams({ stage: e.target.value || undefined })
+                }
               >
                 <option value="">All stages</option>
                 {INSPECTION_LANES.map(lane => (

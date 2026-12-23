@@ -701,6 +701,55 @@ describe('cognitive investigation', () => {
     })
   })
 
+  it('opens both scoped and unscoped occurrences with the same record identity', async () => {
+    const client = ownerClient()
+    mount(client, '/investigate?source=recorded')
+    const unscoped = { ...wire.correlation, run_id: null }
+    fireEvent.change(screen.getByLabelText(/Load baseline.json/), {
+      target: {
+        files: [
+          file('inspection.json', [
+            wire,
+            { ...wire, outcome: 'updated', correlation: unscoped },
+          ]),
+          file('readbacks.json', [
+            readback,
+            {
+              ...readback,
+              correlation: unscoped,
+              content: 'unscoped material',
+            },
+          ]),
+        ],
+      },
+    })
+    fireEvent.click(
+      await screen.findByRole('button', { name: /association query updated/ })
+    )
+    expect(await screen.findByText('unscoped material')).toBeTruthy()
+    const url = screen.getByTestId('location').textContent!
+    expect(
+      new URL(url, 'https://example.test').searchParams.get(
+        'recorded_record_run'
+      )
+    ).toBe('')
+    fireEvent.click(screen.getByRole('link', { name: 'Dashboard' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Investigation' }))
+    expect(await screen.findByText('unscoped material')).toBeTruthy()
+    expect(screen.getByTestId('location').textContent).toBe(url)
+    fireEvent.click(
+      screen.getByRole('button', { name: /association query committed/ })
+    )
+    expect(await screen.findByText('offline material')).toBeTruthy()
+    const scopedUrl = new URL(
+      screen.getByTestId('location').textContent!,
+      'https://example.test'
+    )
+    expect(scopedUrl.searchParams.get('recorded_record_run')).toBe('run-1')
+    expect(client.event).not.toHaveBeenCalled()
+    expect(client.timeline).not.toHaveBeenCalled()
+  })
+
   it('reports same-selection capture conflicts and does not overwrite valid readback with a foreign run', async () => {
     const result = await importRecordedInvestigation([
       file('baseline.json', baseline),

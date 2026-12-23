@@ -14,7 +14,9 @@ export type RecordTarget = {
   owner: string
   recordId: string
   lifeId?: string
-  runId?: string
+  // An explicit null identifies a record captured without a run ID. A missing
+  // value accepts a unique matching record regardless of its run (older URLs).
+  runId?: string | null
 }
 
 export type ParamChanges = Record<string, string | undefined>
@@ -25,7 +27,7 @@ export function changeParams(
 ): URLSearchParams {
   const next = new URLSearchParams(previous)
   for (const [key, value] of Object.entries(changes)) {
-    if (value) next.set(key, value)
+    if (value !== undefined) next.set(key, value)
     else next.delete(key)
   }
   return next
@@ -39,11 +41,12 @@ export function recordTarget(
   const recordId = params.get(`${source}_record`)
   if (!owner || !recordId || (source === 'live' && !isInspectionOwner(owner)))
     return undefined
+  const runParam = params.get(`${source}_record_run`)
   return {
     owner,
     recordId,
     lifeId: params.get(`${source}_record_life`) || undefined,
-    runId: params.get(`${source}_record_run`) || undefined,
+    runId: runParam === '' ? null : (runParam ?? undefined),
   }
 }
 
@@ -55,7 +58,7 @@ export function targetParams(
     [`${source}_owner`]: target?.owner,
     [`${source}_record`]: target?.recordId,
     [`${source}_record_life`]: target?.lifeId,
-    [`${source}_record_run`]: target?.runId,
+    [`${source}_record_run`]: target?.runId === null ? '' : target?.runId,
   }
 }
 
@@ -64,7 +67,7 @@ export function targetForRecord(item: ObservedRecord): RecordTarget {
     owner: item.owner,
     recordId: item.record.recordId,
     lifeId: item.record.correlation.lifeId ?? undefined,
-    runId: item.record.correlation.runId ?? undefined,
+    runId: item.record.correlation.runId ?? null,
   }
 }
 
