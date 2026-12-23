@@ -1094,7 +1094,7 @@ files = [
 
 [[package]]
 name = "logos-foundry"
-version = "0.7.2"
+version = "0.7.6"
 description = "LOGOS Foundry - Canonical source of truth for Project LOGOS specifications, ontology, and infrastructure"
 optional = false
 python-versions = "^3.12"
@@ -1112,13 +1112,14 @@ opentelemetry-sdk = "^1.20.0"
 pydantic = "^2.0.0"
 pydantic-settings = "^2.0.0"
 redis = ">=5.0.0"
+setuptools = "<82"
 uvicorn = {version = "^0.32.0", extras = ["standard"]}
 
 [package.source]
 type = "git"
 url = "https://github.com/c-daly/logos.git"
-reference = "v0.7.2"
-resolved_reference = "7c50b3415eaf885637f2675081e417d745c35b3d"
+reference = "v0.7.6"
+resolved_reference = "e08f22b48162f918b97014e3876add3557828222"
 
 [[package]]
 name = "logos-hermes-sdk"
@@ -2389,14 +2390,14 @@ files = [
 
 [[package]]
 name = "setuptools"
-version = "82.0.0"
+version = "81.0.0"
 description = "Easily download, build, install, upgrade, and uninstall Python packages"
 optional = false
 python-versions = ">=3.9"
 groups = ["main"]
 files = [
-    {file = "setuptools-82.0.0-py3-none-any.whl", hash = "sha256:70b18734b607bd1da571d097d236cfcfacaf01de45717d59e6e04b96877532e0"},
-    {file = "setuptools-82.0.0.tar.gz", hash = "sha256:22e0a2d69474c6ae4feb01951cb69d515ed23728cf96d05513d36e42b62b37cb"},
+    {file = "setuptools-81.0.0-py3-none-any.whl", hash = "sha256:fdd925d5c5d9f62e4b74b30d6dd7828ce236fd6ed998a08d81de62ce5a6310d6"},
+    {file = "setuptools-81.0.0.tar.gz", hash = "sha256:487b53915f52501f0a79ccfd0c02c165ffe06631443a886740b91af4b7a5845a"},
 ]
 
 [package.extras]
@@ -2952,4 +2953,4 @@ otel = ["opentelemetry-api", "opentelemetry-exporter-otlp", "opentelemetry-instr
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.12"
-content-hash = "7aec1fd021646637757d0d0455d9e449dbdbf5a5b698e550fe5ca3547cc429b9"
+content-hash = "1913e6eb8487cd120d4a6575130ad090b020e06f2cb87dfa4efd457fa17eeabe"
