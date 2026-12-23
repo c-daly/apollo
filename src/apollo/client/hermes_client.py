@@ -45,7 +45,9 @@ class HermesClient:
         )
         return HermesResponse(success=success, data=data, error=error)
 
-    def llm_generate(self, request: LLMRequest) -> HermesResponse:
+    def llm_generate(
+        self, request: LLMRequest, request_id: Optional[str] = None
+    ) -> HermesResponse:
         """Invoke the Hermes LLM gateway."""
 
         success, data, error = execute_hermes_call(
@@ -54,6 +56,7 @@ class HermesClient:
             lambda: self._sdk.default.llm_generate(  # noqa: PLC0415
                 request,
                 _request_timeout=self.timeout,
+                **({"_headers": {"X-Request-ID": request_id}} if request_id else {}),
             ),
         )
         return HermesResponse(success=success, data=data, error=error)

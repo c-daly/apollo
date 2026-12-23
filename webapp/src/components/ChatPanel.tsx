@@ -14,6 +14,8 @@ interface Message {
   role: 'user' | 'assistant'
   content: string
   timestamp: Date
+  requestId?: string
+  conversationId?: string
 }
 
 const CHAT_METADATA = {
@@ -161,6 +163,27 @@ function ChatPanel() {
         throw new Error('Failed to open chat stream via Apollo API.')
       }
 
+      const attachCorrelation = (
+        requestId: string | null | undefined,
+        conversationId: string | null | undefined
+      ) => {
+        if (!requestId) return
+        setMessages(previous =>
+          previous.map(message =>
+            message.id === userMessage.id || message.id === assistantId
+              ? {
+                  ...message,
+                  requestId,
+                  conversationId: conversationId || sessionIdRef.current,
+                }
+              : message
+          )
+        )
+      }
+      attachCorrelation(
+        response.headers.get('X-Request-ID'),
+        response.headers.get('X-Conversation-ID')
+      )
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
       let buffer = ''
@@ -184,7 +207,10 @@ function ChatPanel() {
             type: string
             content?: string
             message?: string
+            request_id?: string
+            conversation_id?: string
           }
+          attachCorrelation(parsed.request_id, parsed.conversation_id)
           if (parsed.type === 'chunk' && parsed.content) {
             assistantBuffer += parsed.content
             updateAssistantMessage(assistantBuffer)
@@ -232,6 +258,15 @@ function ChatPanel() {
 
   return (
     <div className="chat-panel">
+      <div className="chat-investigation-link">
+        <a
+          href={`/investigate?${new URLSearchParams({ conversation_id: sessionIdRef.current })}`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Investigate conversation ↗
+        </a>
+      </div>
       <div className="chat-messages">
         {errorMessage && (
           <div className="chat-status error">
@@ -249,6 +284,18 @@ function ChatPanel() {
               </span>
             </div>
             <div className="message-content">{message.content}</div>
+            {message.requestId &&
+              message.conversationId &&
+              message.role === 'user' && (
+                <a
+                  className="chat-turn-link"
+                  href={`/investigate?${new URLSearchParams({ conversation_id: message.conversationId, request_id: message.requestId })}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Investigate turn ↗
+                </a>
+              )}
           </div>
         ))}
         {isLoading && (

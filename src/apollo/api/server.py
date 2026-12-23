@@ -475,6 +475,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
 )
 
 
@@ -742,6 +743,17 @@ async def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
     if not hermes_client:
         raise HTTPException(status_code=503, detail="Hermes client not configured")
 
+    metadata = _sanitize_metadata(dict(request.metadata or {}))
+    request_id = str(uuid4())
+    conversation_id = request_id
+    # Match Hermes' normalization so the browser can inspect the accepted scope.
+    for key in ("conversation_id", "session_id"):
+        value = metadata.get(key)
+        if isinstance(value, str) and value.strip():
+            conversation_id = value.strip()
+            break
+    correlation = {"request_id": request_id, "conversation_id": conversation_id}
+
     async def event_stream() -> AsyncGenerator[str, None]:
         with tracer.start_as_current_span("apollo.api.chat") as span:
             prompt_text = request.messages[-1].content if request.messages else ""
@@ -751,19 +763,20 @@ async def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
             if request.model:
                 span.set_attribute("chat.model", request.model)
 
-            metadata = _sanitize_metadata(dict(request.metadata or {}))
             start_time = time.perf_counter()
             try:
                 llm_request = _build_llm_request(request, metadata)
                 hermes_response = await asyncio.to_thread(
-                    hermes_client.llm_generate, llm_request
+                    hermes_client.llm_generate, llm_request, request_id=request_id
                 )
                 if not hermes_response.success or not hermes_response.data:
                     message = (
                         hermes_response.error
                         or "Hermes did not return a completion response."
                     )
-                    yield _sse_event({"type": "error", "message": message})
+                    yield _sse_event(
+                        {"type": "error", "message": message, **correlation}
+                    )
                     return
 
                 llm_payload = hermes_response.data
@@ -813,6 +826,7 @@ async def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
                         "type": "end",
                         "content": content,
                         "usage": usage,
+                        **correlation,
                     }
                 )
             except Exception as exc:  # noqa: BLE001
@@ -821,12 +835,15 @@ async def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
                 await diagnostics_manager.record_log(
                     "error", f"Chat stream failed: {exc}"
                 )
-                yield _sse_event({"type": "error", "message": str(exc)})
+                yield _sse_event({"type": "error", "message": str(exc), **correlation})
 
     return StreamingResponse(
         event_stream(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache"},
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Request-ID": request_id,
+        },
     )
 
 

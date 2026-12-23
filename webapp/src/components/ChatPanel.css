@@ -186,3 +186,7 @@
     color: #b91c1c;
   }
 }
+
+.chat-investigation-link { padding: .5rem 1rem; text-align: right; }
+.chat-investigation-link a, .chat-turn-link { font-size: .78rem; color: #9998ff; text-underline-offset: .15em; }
+@media (prefers-color-scheme: light) { .chat-investigation-link a, .chat-turn-link { color: #5149ac; } }

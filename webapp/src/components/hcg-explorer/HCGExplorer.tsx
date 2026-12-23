@@ -101,6 +101,8 @@ export interface HCGExplorerProps {
   refreshInterval?: number
   /** CSS class name */
   className?: string
+  initialNodeId?: string
+  allowMockFallback?: boolean
 }
 
 /** Main explorer component (wrapped with provider) */
@@ -118,6 +120,8 @@ function HCGExplorerInner({
   defaultLayout,
   refreshInterval = 15000,
   className = '',
+  initialNodeId,
+  allowMockFallback = true,
 }: HCGExplorerProps) {
   const {
     state,
@@ -196,7 +200,7 @@ function HCGExplorerInner({
 
   // Expand target: the uuid whose neighborhood we want to fetch + merge next.
   // Set by seeding a search result, clicking a type chip, or expanding a node.
-  const [expandUuid, setExpandUuid] = useState<string | null>(null)
+  const [expandUuid, setExpandUuid] = useState<string | null>(initialNodeId ?? null)
   const {
     data: neighborhood,
     isFetching: isExpanding,
@@ -217,7 +221,8 @@ function HCGExplorerInner({
     if (key === lastMergedKeyRef.current) return
     lastMergedKeyRef.current = key
     mergeNeighborhood(neighborhood, expandUuid)
-  }, [neighborhood, expandUuid, mergeNeighborhood])
+    if (initialNodeId === expandUuid) selectNode(expandUuid)
+  }, [neighborhood, expandUuid, mergeNeighborhood, initialNodeId, selectNode])
 
   // Point the expand query at `uuid` and allow the next response to merge.
   // If `uuid` is ALREADY the active target, setExpandUuid is a no-op (React
@@ -317,14 +322,14 @@ function HCGExplorerInner({
       if (fp === lastSnapshotFpRef.current) return
       lastSnapshotFpRef.current = fp
       addSnapshot(convertSnapshot(apiSnapshot))
-    } else if (error && !hasDataRef.current) {
+    } else if (allowMockFallback && error && !hasDataRef.current) {
       // Fallback to mock data if API fails and we have no data
       console.log('HCG API unavailable, using mock data')
       setUsingMockData(true)
       hasDataRef.current = true
       addSnapshot(generateMockSnapshot())
     }
-  }, [fullMode, apiSnapshot, error, addSnapshot])
+  }, [fullMode, apiSnapshot, error, addSnapshot, allowMockFallback])
 
   // The snapshot the canvas + panels operate on: the accumulated lazy-load
   // working set by default, or the full snapshot once "Load full graph" is on.
@@ -793,6 +798,8 @@ function HCGExplorerInner({
           HCG API unavailable - displaying sophisticated mock data for development
         </div>
       )}
+
+      {fullMode && error && !allowMockFallback && <div className="hcg-mock-banner hcg-mock-banner--error">Current graph unavailable: {error.message}</div>}
 
       {/* Lazy-load expand/search error toast (never blocks the canvas) */}
       {!fullMode && (neighborhoodError || searchError) && (
