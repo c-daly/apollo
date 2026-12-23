@@ -193,7 +193,16 @@ describe('paired baseline comparison', () => {
           observed: null,
           reason: null,
           measurements: [],
-          evidence: [{ kind: 'artifact', id: 'case.json', digest: 'sha' }],
+          evidence: [
+            {
+              kind: 'artifact',
+              id: 'case.json',
+              digest: 'sha',
+              ...(id === 'a'
+                ? { life_id: null, label: null, relation: null }
+                : {}),
+            },
+          ],
         },
       ],
     })
@@ -202,7 +211,9 @@ describe('paired baseline comparison', () => {
     const report = comparisonReport(
       compareRuns(
         BaselineRunFromJSON(reference),
-        BaselineRunFromJSON(candidate)
+        BaselineRunFromJSON(candidate),
+        reference,
+        candidate
       )
     )
     expect(JSON.parse(JSON.stringify(report))).toEqual({

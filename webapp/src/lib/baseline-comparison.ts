@@ -1,5 +1,6 @@
 import { CaseResultToJSON, RunManifestToJSON } from '@logos/sophia-sdk'
 import type { BaselineRun, CaseResult, Measurement } from '@logos/sophia-sdk'
+import type { RecordedBaselineWire } from './cognitive-inspection'
 
 export const OUTCOMES = [
   'passed',
@@ -27,6 +28,8 @@ export type CasePair = {
   disposition: Disposition
   reference?: CaseResult
   candidate?: CaseResult
+  referenceWire?: Record<string, unknown>
+  candidateWire?: Record<string, unknown>
   expectedChanged: boolean
 }
 export type SettingChange = {
@@ -37,6 +40,8 @@ export type SettingChange = {
 export type Comparison = {
   reference: BaselineRun
   candidate: BaselineRun
+  referenceWire?: RecordedBaselineWire
+  candidateWire?: RecordedBaselineWire
   compatibility: Record<
     'corpus_version' | 'protocol_version' | 'profile' | 'corpus_sha256',
     boolean
@@ -77,6 +82,19 @@ function caseKey(result: CaseResult) {
 
 function compareKeys(a: string, b: string) {
   return a < b ? -1 : a > b ? 1 : 0
+}
+
+function wireIndex(wire?: RecordedBaselineWire) {
+  return new Map(
+    wire?.cases.map(result => [
+      JSON.stringify([
+        result.case_id,
+        result.capability_id,
+        result.intervention,
+      ]),
+      result,
+    ])
+  )
 }
 
 export function validateRun(run: BaselineRun) {
@@ -158,10 +176,14 @@ export function validateRun(run: BaselineRun) {
 /** Keep the pairing and disposition rules identical to Foundry functional_baseline.compare_runs. */
 export function compareRuns(
   reference: BaselineRun,
-  candidate: BaselineRun
+  candidate: BaselineRun,
+  referenceWire?: RecordedBaselineWire,
+  candidateWire?: RecordedBaselineWire
 ): Comparison {
   const old = validateRun(reference)
   const next = validateRun(candidate)
+  const oldWire = wireIndex(referenceWire)
+  const nextWire = wireIndex(candidateWire)
   const a = reference.manifest
   const b = candidate.manifest
   const oldSettings = a.settings ?? {}
@@ -220,6 +242,8 @@ export function compareRuns(
       disposition,
       reference: before,
       candidate: after,
+      referenceWire: oldWire.get(key),
+      candidateWire: nextWire.get(key),
       expectedChanged,
     }
   })
@@ -236,6 +260,8 @@ export function compareRuns(
   return {
     reference,
     candidate,
+    referenceWire,
+    candidateWire,
     compatibility,
     compatible,
     changedSettings,
@@ -427,8 +453,8 @@ export function wirePair(pair: CasePair) {
     capability_id: pair.capabilityId,
     intervention: pair.intervention,
     disposition: pair.disposition,
-    reference: wireCase(pair.reference),
-    candidate: wireCase(pair.candidate),
+    reference: pair.referenceWire ?? wireCase(pair.reference),
+    candidate: pair.candidateWire ?? wireCase(pair.candidate),
   }
 }
 
@@ -452,8 +478,12 @@ export function comparisonReport(comparison: Comparison) {
 export function caseReport(comparison: Comparison, pair: CasePair) {
   return {
     schema_version: 1,
-    reference_manifest: RunManifestToJSON(comparison.reference.manifest),
-    candidate_manifest: RunManifestToJSON(comparison.candidate.manifest),
+    reference_manifest:
+      comparison.referenceWire?.manifest ??
+      RunManifestToJSON(comparison.reference.manifest),
+    candidate_manifest:
+      comparison.candidateWire?.manifest ??
+      RunManifestToJSON(comparison.candidate.manifest),
     compatibility: comparison.compatibility,
     pair: wirePair(pair),
   }

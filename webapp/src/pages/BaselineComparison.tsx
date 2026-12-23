@@ -331,7 +331,10 @@ export default function BaselineComparison() {
   const ref = slots.reference.value
   const cand = slots.candidate.value
   const comparison = useMemo(
-    () => (ref && cand ? compareRuns(ref.run, cand.run) : undefined),
+    () =>
+      ref && cand
+        ? compareRuns(ref.run, cand.run, ref.runWire, cand.runWire)
+        : undefined,
     [ref, cand]
   )
   const [family, setFamily] = useState('')

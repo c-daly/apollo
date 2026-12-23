@@ -183,6 +183,7 @@ export function orderedRecords(items: ObservedRecord[]): ObservedRecord[] {
 
 export type RecordedInvestigation = {
   run?: BaselineRun
+  runWire?: RecordedBaselineWire
   records: ObservedRecord[]
   readbacks: Map<string, InspectionReadback>
   sourceNames: string[]
@@ -191,6 +192,7 @@ export type RecordedInvestigation = {
 }
 
 type JsonObject = Record<string, unknown>
+export type RecordedBaselineWire = { manifest: JsonObject; cases: JsonObject[] }
 
 function object(value: unknown): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -291,7 +293,11 @@ export async function importRecordedInvestigation(
         }
         const run = BaselineRunFromJSON(wire)
         validateRecordedBaseline(run)
+        if (!wire.cases.every(object)) {
+          throw new Error('Baseline contains a case that is not an object.')
+        }
         result.run = run
+        result.runWire = { manifest: wire.manifest, cases: wire.cases }
         result.sourceNames.push(file.name)
         continue
       }
