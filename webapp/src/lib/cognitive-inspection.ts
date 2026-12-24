@@ -5,13 +5,18 @@ import {
   InspectionRecordFromJSON,
   BaselineRunFromJSON,
   CaseResultOutcomeEnum,
+  ResponseError,
 } from '@logos/sophia-sdk'
 import type {
   BaselineRun,
+  InspectionBrowsePage,
+  InspectionBrowseScope,
   InspectionPage,
   InspectionReadback,
   InspectionRecord,
   InspectionScopePage,
+  InspectionVector,
+  InspectionVectorReadback,
 } from '@logos/sophia-sdk'
 import {
   CognitiveInspectionApi as HermesInspectionApi,
@@ -33,6 +38,18 @@ export type ObservedRecord = {
   /** Recorded contracts may identify producers without a live inspection API. */
   owner: string
   record: InspectionRecord
+}
+
+export type BrowseKind = 'life' | 'conversation' | 'request'
+
+/** A legacy owner can identify a scope without providing its summary. */
+export type BrowseScope = Omit<InspectionBrowseScope, 'summary'> & {
+  summary?: InspectionBrowseScope['summary']
+}
+
+export type BrowsePage = Omit<InspectionBrowsePage, 'items'> & {
+  items?: BrowseScope[]
+  legacy?: boolean
 }
 
 export const PAGE_SIZE = 50
@@ -58,6 +75,45 @@ export class CognitiveInspectionClient {
     })
   }
 
+  async browse(
+    kind: BrowseKind,
+    scope: InspectionScope,
+    cursor?: string,
+    legacy = false
+  ): Promise<BrowsePage> {
+    if (!legacy) {
+      try {
+        return await this.sophia.browseCognitiveScopes({
+          kind,
+          lifeId: scope.lifeId,
+          conversationId: scope.conversationId,
+          requestId: scope.requestId,
+          cursor,
+          limit: PAGE_SIZE,
+        })
+      } catch (error) {
+        // Transport failures and authorization errors remain visible. Only an
+        // older service missing this operation uses the legacy identity index.
+        if (
+          !(error instanceof ResponseError) ||
+          ![404, 405, 501].includes(error.response.status)
+        )
+          throw error
+      }
+    }
+    const identities = await this.scopes(kind, scope, cursor)
+    return {
+      items: (identities.scopes ?? []).filter(
+        entry =>
+          kind !== 'request' || !scope.requestId || entry.id === scope.requestId
+      ),
+      nextCursor: identities.nextCursor,
+      availability: identities.availability,
+      reason: identities.reason,
+      legacy: true,
+    }
+  }
+
   timeline(
     owner: InspectionOwner,
     scope: InspectionScope,
@@ -78,6 +134,32 @@ export class CognitiveInspectionClient {
       ...filters,
       lifeId: scope.lifeId,
       afterSequence,
+    })
+  }
+
+  interactions(
+    scope: InspectionScope,
+    cursor?: string
+  ): Promise<InspectionPage> {
+    return this.sophia.listCognitiveInteractions({
+      lifeId: scope.lifeId,
+      conversationId: scope.conversationId,
+      requestId: scope.requestId,
+      cursor,
+      limit: 20,
+    })
+  }
+
+  vector(
+    record: InspectionRecord,
+    kind: InspectionVector['kind'],
+    index: number
+  ): Promise<InspectionVectorReadback> {
+    return this.sophia.readCognitiveEventVector({
+      recordId: record.recordId,
+      lifeId: record.correlation.lifeId ?? undefined,
+      kind,
+      index,
     })
   }
 

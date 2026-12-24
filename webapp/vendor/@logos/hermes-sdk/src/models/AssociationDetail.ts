@@ -34,6 +34,13 @@ import {
     BindingReferenceToJSON,
     BindingReferenceToJSONTyped,
 } from './BindingReference';
+import type { AssociationCandidate } from './AssociationCandidate';
+import {
+    AssociationCandidateFromJSON,
+    AssociationCandidateFromJSONTyped,
+    AssociationCandidateToJSON,
+    AssociationCandidateToJSONTyped,
+} from './AssociationCandidate';
 
 /**
  * 
@@ -155,6 +162,36 @@ export interface AssociationDetail {
      * @memberof AssociationDetail
      */
     durationMs?: number | null;
+    /**
+     * 
+     * @type {Array<AssociationCandidate>}
+     * @memberof AssociationDetail
+     */
+    candidates?: Array<AssociationCandidate> | null;
+    /**
+     * 
+     * @type {boolean}
+     * @memberof AssociationDetail
+     */
+    candidatesTruncated?: boolean;
+    /**
+     * 
+     * @type {number}
+     * @memberof AssociationDetail
+     */
+    candidatesOmittedCount?: number | null;
+    /**
+     * 
+     * @type {number}
+     * @memberof AssociationDetail
+     */
+    recallMinimum?: number | null;
+    /**
+     * 
+     * @type {string}
+     * @memberof AssociationDetail
+     */
+    scoreAvailability?: AssociationDetailScoreAvailabilityEnum | null;
 }
 
 
@@ -165,6 +202,17 @@ export const AssociationDetailKindEnum = {
     Association: 'association'
 } as const;
 export type AssociationDetailKindEnum = typeof AssociationDetailKindEnum[keyof typeof AssociationDetailKindEnum];
+
+/**
+ * @export
+ */
+export const AssociationDetailScoreAvailabilityEnum = {
+    Available: 'available',
+    Partial: 'partial',
+    Unavailable: 'unavailable',
+    Uninstrumented: 'uninstrumented'
+} as const;
+export type AssociationDetailScoreAvailabilityEnum = typeof AssociationDetailScoreAvailabilityEnum[keyof typeof AssociationDetailScoreAvailabilityEnum];
 
 
 /**
@@ -205,6 +253,11 @@ export function AssociationDetailFromJSONTyped(json: any, ignoreDiscriminator: b
         'qualificationRule': json['qualification_rule'] == null ? undefined : json['qualification_rule'],
         'evidenceTruncated': json['evidence_truncated'] == null ? undefined : json['evidence_truncated'],
         'durationMs': json['duration_ms'] == null ? undefined : json['duration_ms'],
+        'candidates': json['candidates'] == null ? undefined : ((json['candidates'] as Array<any>).map(AssociationCandidateFromJSON)),
+        'candidatesTruncated': json['candidates_truncated'] == null ? undefined : json['candidates_truncated'],
+        'candidatesOmittedCount': json['candidates_omitted_count'] == null ? undefined : json['candidates_omitted_count'],
+        'recallMinimum': json['recall_minimum'] == null ? undefined : json['recall_minimum'],
+        'scoreAvailability': json['score_availability'] == null ? undefined : json['score_availability'],
     };
 }
 
@@ -238,6 +291,11 @@ export function AssociationDetailToJSONTyped(value?: AssociationDetail | null, i
         'qualification_rule': value['qualificationRule'],
         'evidence_truncated': value['evidenceTruncated'],
         'duration_ms': value['durationMs'],
+        'candidates': value['candidates'] == null ? undefined : ((value['candidates'] as Array<any>).map(AssociationCandidateToJSON)),
+        'candidates_truncated': value['candidatesTruncated'],
+        'candidates_omitted_count': value['candidatesOmittedCount'],
+        'recall_minimum': value['recallMinimum'],
+        'score_availability': value['scoreAvailability'],
     };
 }
 

@@ -7,7 +7,7 @@
 
 import React, { useState } from 'react'
 import { sophiaClient } from '../lib'
-import type { PlanResponse, StateResponse } from '../lib'
+import type { CWMStateListResponse, PlanResponse } from '../lib'
 
 export function GoalCreator() {
   const [goalText, setGoalText] = useState('')
@@ -110,18 +110,15 @@ export function GoalCreator() {
             <dt>Plan ID:</dt>
             <dd>{createdGoal.planId || 'N/A'}</dd>
 
-            <dt>Status:</dt>
-            <dd>{createdGoal.status || 'pending'}</dd>
+            <dt>Plan steps:</dt>
+            <dd>{createdGoal.plan?.length ?? 'unknown'}</dd>
 
-            <dt>Submitted:</dt>
+            <dt>Created:</dt>
             <dd>
-              {createdGoal.submittedAt
-                ? createdGoal.submittedAt.toISOString()
+              {createdGoal.createdAt
+                ? createdGoal.createdAt.toISOString()
                 : 'unknown'}
             </dd>
-
-            <dt>Diagnostics:</dt>
-            <dd>{createdGoal.diagnostics?.join(', ') || 'none'}</dd>
           </dl>
         </div>
       )}
@@ -230,14 +227,14 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 
 // Query hook for agent state
 export function useAgentState() {
-  return useQuery<StateResponse>({
+  return useQuery<CWMStateListResponse>({
     queryKey: ['agentState'],
     queryFn: async () => {
-      const response = await sophiaClient.getState()
-      if (!response.success) {
+      const response = await sophiaClient.getCWMStates()
+      if (!response.success || !response.data) {
         throw new Error(response.error)
       }
-      return response.data as StateResponse
+      return response.data
     },
     refetchInterval: 5000, // Refetch every 5 seconds
   })
@@ -281,8 +278,8 @@ export function AgentDashboard() {
         <ul>
           {recentStates.length > 0 ? (
             recentStates.map(cwmState => (
-              <li key={cwmState.stateId}>
-                <strong>{cwmState.modelType}</strong> — {cwmState.status} (
+              <li key={cwmState.state_id}>
+                <strong>{cwmState.model_type}</strong> — {cwmState.status} (
                 {cwmState.source})
               </li>
             ))

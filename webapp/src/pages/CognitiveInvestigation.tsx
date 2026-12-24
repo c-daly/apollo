@@ -14,6 +14,12 @@ import {
 import { RecordedControls } from '../components/cognition/RecordedControls'
 import { InspectionTimeline } from '../components/cognition/InspectionTimeline'
 import {
+  LiveScopeBrowser,
+  RecordedScopeBrowser,
+} from '../components/cognition/ScopeBrowser'
+import { InteractionGraph } from '../components/cognition/InteractionGraph'
+import { VectorEvidence } from '../components/cognition/VectorEvidence'
+import {
   CognitiveInspectionClient,
   createCognitiveInspectionClient,
   importRecordedInvestigation,
@@ -43,6 +49,12 @@ import {
   inspectionLane,
   recordedContextGeneration,
 } from '../lib/inspection-lanes'
+import {
+  inRecordedScope,
+  readRecordedScope,
+  recordedScopeParams,
+  type RecordedScope,
+} from '../lib/recorded-scope-browser'
 import './CognitiveInvestigation.css'
 
 const MAX_LIVE_PAGES = 20
@@ -289,21 +301,33 @@ export default function CognitiveInvestigation({
     }),
     [params]
   )
+  const capturedScope = useMemo(() => readRecordedScope(params), [params])
   const [importError, setImportError] = useState('')
   const [importing, setImporting] = useState(false)
+  const [manualScopeOpen, setManualScopeOpen] = useState(false)
   const live = mode === 'live'
+  const sophiaEnabled =
+    live &&
+    !!(
+      scope.conversationId ||
+      scope.requestId ||
+      target ||
+      params.get('live_timeline') === '1'
+    )
   const hermesEnabled = live && !!(scope.conversationId || scope.requestId)
-  const sophia = useTimeline(client, 'sophia', scope, live, follow)
+  const sophia = useTimeline(client, 'sophia', scope, sophiaEnabled, follow)
   const hermes = useTimeline(client, 'hermes', scope, hermesEnabled, follow)
   const records = useMemo(() => {
     if (!live) return recorded?.records ?? []
     return orderedRecords([
-      ...(sophia.data?.pages.flatMap(page =>
-        (page.records ?? []).map(record => ({
-          owner: 'sophia' as const,
-          record,
-        }))
-      ) ?? []),
+      ...(sophiaEnabled
+        ? (sophia.data?.pages.flatMap(page =>
+            (page.records ?? []).map(record => ({
+              owner: 'sophia' as const,
+              record,
+            }))
+          ) ?? [])
+        : []),
       ...(hermesEnabled
         ? (hermes.data?.pages.flatMap(page =>
             (page.records ?? []).map(record => ({
@@ -313,10 +337,15 @@ export default function CognitiveInvestigation({
           ) ?? [])
         : []),
     ])
-  }, [live, recorded, sophia.data, hermes.data, hermesEnabled])
+  }, [live, recorded, sophia.data, sophiaEnabled, hermes.data, hermesEnabled])
   const caseRecords = useMemo(
-    () => (live ? records : recordsForCase(records, caseId)),
-    [records, live, caseId]
+    () =>
+      live
+        ? records
+        : recordsForCase(records, caseId).filter(item =>
+            inRecordedScope(item, capturedScope)
+          ),
+    [records, live, caseId, capturedScope]
   )
   const visibleRecords = caseRecords.filter(
     item =>
@@ -394,6 +423,12 @@ export default function CognitiveInvestigation({
   const readbackValue = live
     ? readback.data
     : recorded && selected && recordedReadback(recorded, selected)
+  const vectorRecord =
+    receipt ??
+    (event?.producer === 'sophia' &&
+    event.references?.some(ref => ref.kind === 'retained_whole')
+      ? event
+      : undefined)
   function select(item: ObservedRecord) {
     updateParams(targetParams(mode, targetForRecord(item)))
   }
@@ -431,14 +466,45 @@ export default function CognitiveInvestigation({
       life_id: scope.lifeId,
       conversation_id: scope.conversationId,
       request_id: scope.requestId,
+      live_timeline: undefined,
       ...targetParams('live'),
     })
+  }
+  function applyRecorded(scope: RecordedScope) {
+    updateParams({ ...recordedScopeParams(scope), ...targetParams('recorded') })
+  }
+  function browseSelectedTurn() {
+    const c = event?.correlation
+    if (!c?.conversationId || !c.requestId) return
+    if (live) {
+      updateParams({
+        life_id: c.lifeId ?? undefined,
+        conversation_id: c.conversationId,
+        request_id: c.requestId,
+        live_timeline: undefined,
+        stage: undefined,
+        owner: undefined,
+      })
+    } else {
+      updateParams({
+        ...recordedScopeParams({
+          runId: c.runId ?? null,
+          lifeId: c.lifeId ?? null,
+          conversationId: c.conversationId,
+          requestId: c.requestId,
+        }),
+        case_id: undefined,
+        stage: undefined,
+        owner: undefined,
+      })
+    }
   }
   function chooseRun(id: string) {
     updateParams({
       source: 'recorded',
       run_id: id || undefined,
       case_id: undefined,
+      ...recordedScopeParams(),
       ...targetParams('recorded'),
     })
   }
@@ -502,16 +568,38 @@ export default function CognitiveInvestigation({
           </button>
         </div>
       </header>
+      {live && (
+        <LiveScopeBrowser
+          client={client}
+          scope={scope}
+          onApply={apply}
+          follow={follow}
+          records={records}
+        />
+      )}
       {live ? (
         <section className="ci-controls">
-          <ScopePicker
-            key={JSON.stringify(scope)}
-            client={client}
-            scope={scope}
-            onApply={apply}
-          />
+          <details
+            className="ci-scope-breakdown"
+            open={manualScopeOpen}
+            onToggle={event => setManualScopeOpen(event.currentTarget.open)}
+          >
+            <summary>Enter exact scope IDs</summary>
+            {manualScopeOpen && (
+              <ScopePicker
+                key={JSON.stringify(scope)}
+                client={client}
+                scope={scope}
+                onApply={apply}
+              />
+            )}
+          </details>
           <div className="ci-owner-grid">
-            <OwnerStatus owner="sophia" enabled query={sophia} />
+            <OwnerStatus
+              owner="sophia"
+              enabled={sophiaEnabled}
+              query={sophia}
+            />
             <OwnerStatus
               owner="hermes"
               enabled={hermesEnabled}
@@ -524,7 +612,10 @@ export default function CognitiveInvestigation({
                 sophia.isFetching || (hermesEnabled && hermes.isFetching)
               }
               onClick={() => {
-                void sophia.refetch()
+                void queryClient.invalidateQueries({
+                  queryKey: ['cognition', 'browse'],
+                })
+                if (sophiaEnabled) void sophia.refetch()
                 if (hermesEnabled) void hermes.refetch()
                 if (target) void detail.refetch()
               }}
@@ -545,6 +636,21 @@ export default function CognitiveInvestigation({
               <small className="ci-muted">
                 Paused. Refresh manually to advance the loaded scope.
               </small>
+            )}
+            {!scope.conversationId && !scope.requestId && (
+              <button
+                type="button"
+                onClick={() =>
+                  updateParams({
+                    live_timeline:
+                      params.get('live_timeline') === '1' ? undefined : '1',
+                  })
+                }
+              >
+                {params.get('live_timeline') === '1'
+                  ? 'Hide lifetime timeline'
+                  : 'Browse lifetime events'}
+              </button>
             )}
             {follow &&
               (sophia.hasNextPage ||
@@ -649,6 +755,44 @@ export default function CognitiveInvestigation({
           </p>
         </section>
       )}
+      {!live && recorded && (
+        <RecordedScopeBrowser
+          key={runId}
+          records={records}
+          scope={capturedScope}
+          onApply={applyRecorded}
+        />
+      )}
+      {(live || recorded) && (
+        <InteractionGraph
+          client={client}
+          scope={scope}
+          live={live}
+          records={caseRecords}
+          follow={follow}
+          onEvent={(
+            eventId: string,
+            lifeId?: string,
+            exactRunId?: string | null
+          ) => {
+            if (live) return followReference(eventId, lifeId, 'sophia')
+            const resolved = resolveRecordReference(
+              exactRunId === undefined
+                ? caseRecords
+                : records.filter(
+                    item =>
+                      (item.record.correlation.runId ?? null) === exactRunId
+                  ),
+              eventId,
+              lifeId,
+              'sophia'
+            )
+            if (resolved.status !== 'found') return false
+            select(resolved.item)
+            return true
+          }}
+        />
+      )}
       <div className="ci-workspace">
         <section className="ci-timeline-panel">
           <div className="ci-panel-title">
@@ -737,7 +881,10 @@ export default function CognitiveInvestigation({
                   updateParams({
                     stage: undefined,
                     owner: undefined,
-                    ...(!live && { case_id: undefined }),
+                    ...(!live && {
+                      case_id: undefined,
+                      ...recordedScopeParams(),
+                    }),
                   })
                 }
               >
@@ -747,8 +894,8 @@ export default function CognitiveInvestigation({
           )}
           {!!caseId && !live && (
             <p className="ci-muted">
-              Selected case is highlighted; recorded events from its
-              conversation remain visible.
+              Selected case is highlighted. Case and captured-scope filters both
+              apply.
             </p>
           )}
           <InspectionTimeline
@@ -790,6 +937,12 @@ export default function CognitiveInvestigation({
                 record={event}
                 onEvent={followReference}
               />
+              {event.correlation.conversationId &&
+                event.correlation.requestId && (
+                  <button type="button" onClick={browseSelectedTurn}>
+                    Browse this turn
+                  </button>
+                )}
               {generation && (
                 <section className="ci-detail-section">
                   <h4>Other records with the same context generation</h4>
@@ -835,6 +988,17 @@ export default function CognitiveInvestigation({
                 </p>
               )}
               {readbackValue && <ReadbackEvidence readback={readbackValue} />}
+              {vectorRecord && (
+                <VectorEvidence
+                  key={inspectionRecordKey({
+                    owner: 'sophia',
+                    record: vectorRecord,
+                  })}
+                  client={client}
+                  record={vectorRecord}
+                  live={live}
+                />
+              )}
             </>
           )}
         </aside>

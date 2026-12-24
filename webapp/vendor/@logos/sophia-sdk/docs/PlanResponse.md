@@ -6,11 +6,10 @@
 
 Name | Type
 ------------ | -------------
+`plan` | [Array&lt;PlanStep&gt;](PlanStep.md)
+`goal` | { [key: string]: any; }
 `planId` | string
-`status` | string
-`submittedAt` | Date
-`diagnostics` | Array&lt;string&gt;
-`states` | [Array&lt;CWMState&gt;](CWMState.md)
+`createdAt` | Date
 
 ## Example
 
@@ -19,11 +18,10 @@ import type { PlanResponse } from '@logos/sophia-sdk'
 
 // TODO: Update the object below with actual values
 const example = {
+  "plan": null,
+  "goal": null,
   "planId": null,
-  "status": null,
-  "submittedAt": null,
-  "diagnostics": null,
-  "states": null,
+  "createdAt": null,
 } satisfies PlanResponse
 
 console.log(example)

@@ -17,7 +17,7 @@ jobs:
       require_issue_linkage: false
 
   standard:
-    uses: c-daly/logos/.github/workflows/reusable-standard-ci.yml@v0.7.6
+    uses: c-daly/logos/.github/workflows/reusable-standard-ci.yml@v0.7.7
     with:
       require_foundry_digest: true
       python_versions: '["3.12"]'

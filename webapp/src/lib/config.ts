@@ -87,7 +87,7 @@ function parseOptionalNumber(value: string | undefined): number | undefined {
  * - VITE_HERMES_API_KEY: Optional API key for Hermes authentication
  * - VITE_HERMES_TIMEOUT: Request timeout in milliseconds (default: 30000)
  * - VITE_HCG_API_URL: HCG REST API base URL (default: http://localhost:27000)
- * - VITE_HCG_WS_URL: HCG WebSocket URL (default: ws://localhost:8765)
+ * - VITE_HCG_WS_URL: graph socket (defaults to ws://localhost:8765, empty disables)
  * - VITE_HCG_TIMEOUT: HCG REST timeout in milliseconds (default: 30000)
  * - VITE_ENABLE_CHAT: Enable chat panel (default: true)
  * - VITE_ENABLE_DIAGNOSTICS: Enable diagnostics panel (default: true)
@@ -117,7 +117,7 @@ export function loadConfig(): ApolloConfig {
     },
     hcg: {
       apiUrl: import.meta.env.VITE_HCG_API_URL || 'http://localhost:27000',
-      wsUrl: import.meta.env.VITE_HCG_WS_URL || 'ws://localhost:8765',
+      wsUrl: import.meta.env.VITE_HCG_WS_URL ?? 'ws://localhost:8765',
       timeout: parseTimeout(import.meta.env.VITE_HCG_TIMEOUT, 30000),
     },
     features: {
@@ -176,10 +176,6 @@ export function validateConfig(): string[] {
 
   if (!config.hcg.apiUrl) {
     missing.push('VITE_HCG_API_URL')
-  }
-
-  if (!config.hcg.wsUrl) {
-    missing.push('VITE_HCG_WS_URL')
   }
 
   return missing

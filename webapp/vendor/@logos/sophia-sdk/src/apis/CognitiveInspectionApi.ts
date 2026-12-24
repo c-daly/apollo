@@ -15,12 +15,16 @@
 
 import * as runtime from '../runtime';
 import type {
+  InspectionBrowsePage,
   InspectionPage,
   InspectionReadback,
   InspectionRecord,
   InspectionScopePage,
+  InspectionVectorReadback,
 } from '../models/index';
 import {
+    InspectionBrowsePageFromJSON,
+    InspectionBrowsePageToJSON,
     InspectionPageFromJSON,
     InspectionPageToJSON,
     InspectionReadbackFromJSON,
@@ -29,11 +33,30 @@ import {
     InspectionRecordToJSON,
     InspectionScopePageFromJSON,
     InspectionScopePageToJSON,
+    InspectionVectorReadbackFromJSON,
+    InspectionVectorReadbackToJSON,
 } from '../models/index';
+
+export interface BrowseCognitiveScopesRequest {
+    kind?: BrowseCognitiveScopesKindEnum;
+    lifeId?: string;
+    conversationId?: string;
+    requestId?: string;
+    cursor?: string;
+    limit?: number;
+}
 
 export interface GetCognitiveEventRequest {
     recordId: string;
     lifeId?: string;
+}
+
+export interface ListCognitiveInteractionsRequest {
+    lifeId?: string;
+    conversationId?: string;
+    requestId?: string;
+    cursor?: string;
+    limit?: number;
 }
 
 export interface ListCognitiveScopesRequest {
@@ -58,10 +81,80 @@ export interface ReadCognitiveEventMaterialRequest {
     lifeId?: string;
 }
 
+export interface ReadCognitiveEventVectorRequest {
+    recordId: string;
+    lifeId?: string;
+    kind?: ReadCognitiveEventVectorKindEnum;
+    index?: number;
+}
+
 /**
  * 
  */
 export class CognitiveInspectionApi extends runtime.BaseAPI {
+
+    /**
+     * Bounded chronological scope summaries from actual owned journal metadata.
+     * Browse retained lives, conversations and requests
+     */
+    async browseCognitiveScopesRaw(requestParameters: BrowseCognitiveScopesRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<InspectionBrowsePage>> {
+        const queryParameters: any = {};
+
+        if (requestParameters['kind'] != null) {
+            queryParameters['kind'] = requestParameters['kind'];
+        }
+
+        if (requestParameters['lifeId'] != null) {
+            queryParameters['life_id'] = requestParameters['lifeId'];
+        }
+
+        if (requestParameters['conversationId'] != null) {
+            queryParameters['conversation_id'] = requestParameters['conversationId'];
+        }
+
+        if (requestParameters['requestId'] != null) {
+            queryParameters['request_id'] = requestParameters['requestId'];
+        }
+
+        if (requestParameters['cursor'] != null) {
+            queryParameters['cursor'] = requestParameters['cursor'];
+        }
+
+        if (requestParameters['limit'] != null) {
+            queryParameters['limit'] = requestParameters['limit'];
+        }
+
+        const headerParameters: runtime.HTTPHeaders = {};
+
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+
+        let urlPath = `/diagnostics/cognition/browse`;
+
+        const response = await this.request({
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        }, initOverrides);
+
+        return new runtime.JSONApiResponse(response, (jsonValue) => InspectionBrowsePageFromJSON(jsonValue));
+    }
+
+    /**
+     * Bounded chronological scope summaries from actual owned journal metadata.
+     * Browse retained lives, conversations and requests
+     */
+    async browseCognitiveScopes(requestParameters: BrowseCognitiveScopesRequest = {}, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<InspectionBrowsePage> {
+        const response = await this.browseCognitiveScopesRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
 
     /**
      * Resolve an identified producer-owned record and its source references.
@@ -111,6 +204,65 @@ export class CognitiveInspectionApi extends runtime.BaseAPI {
      */
     async getCognitiveEvent(requestParameters: GetCognitiveEventRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<InspectionRecord> {
         const response = await this.getCognitiveEventRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+
+    /**
+     * Read actual graph annotations, bindings and association outcomes from the retained journal.
+     * Browse recorded HCG and associative interactions
+     */
+    async listCognitiveInteractionsRaw(requestParameters: ListCognitiveInteractionsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<InspectionPage>> {
+        const queryParameters: any = {};
+
+        if (requestParameters['lifeId'] != null) {
+            queryParameters['life_id'] = requestParameters['lifeId'];
+        }
+
+        if (requestParameters['conversationId'] != null) {
+            queryParameters['conversation_id'] = requestParameters['conversationId'];
+        }
+
+        if (requestParameters['requestId'] != null) {
+            queryParameters['request_id'] = requestParameters['requestId'];
+        }
+
+        if (requestParameters['cursor'] != null) {
+            queryParameters['cursor'] = requestParameters['cursor'];
+        }
+
+        if (requestParameters['limit'] != null) {
+            queryParameters['limit'] = requestParameters['limit'];
+        }
+
+        const headerParameters: runtime.HTTPHeaders = {};
+
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+
+        let urlPath = `/diagnostics/cognition/interactions`;
+
+        const response = await this.request({
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        }, initOverrides);
+
+        return new runtime.JSONApiResponse(response, (jsonValue) => InspectionPageFromJSON(jsonValue));
+    }
+
+    /**
+     * Read actual graph annotations, bindings and association outcomes from the retained journal.
+     * Browse recorded HCG and associative interactions
+     */
+    async listCognitiveInteractions(requestParameters: ListCognitiveInteractionsRequest = {}, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<InspectionPage> {
+        const response = await this.listCognitiveInteractionsRaw(requestParameters, initOverrides);
         return await response.value();
     }
 
@@ -287,8 +439,76 @@ export class CognitiveInspectionApi extends runtime.BaseAPI {
         return await response.value();
     }
 
+    /**
+     * Verify the occurrence receipt and return a selected vector with its retained composition identities.
+     * Read one actual retained vector
+     */
+    async readCognitiveEventVectorRaw(requestParameters: ReadCognitiveEventVectorRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<InspectionVectorReadback>> {
+        if (requestParameters['recordId'] == null) {
+            throw new runtime.RequiredError(
+                'recordId',
+                'Required parameter "recordId" was null or undefined when calling readCognitiveEventVector().'
+            );
+        }
+
+        const queryParameters: any = {};
+
+        if (requestParameters['lifeId'] != null) {
+            queryParameters['life_id'] = requestParameters['lifeId'];
+        }
+
+        if (requestParameters['kind'] != null) {
+            queryParameters['kind'] = requestParameters['kind'];
+        }
+
+        if (requestParameters['index'] != null) {
+            queryParameters['index'] = requestParameters['index'];
+        }
+
+        const headerParameters: runtime.HTTPHeaders = {};
+
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+
+        let urlPath = `/diagnostics/cognition/events/{record_id}/vectors`;
+        urlPath = urlPath.replace(`{${"record_id"}}`, encodeURIComponent(String(requestParameters['recordId'])));
+
+        const response = await this.request({
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        }, initOverrides);
+
+        return new runtime.JSONApiResponse(response, (jsonValue) => InspectionVectorReadbackFromJSON(jsonValue));
+    }
+
+    /**
+     * Verify the occurrence receipt and return a selected vector with its retained composition identities.
+     * Read one actual retained vector
+     */
+    async readCognitiveEventVector(requestParameters: ReadCognitiveEventVectorRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<InspectionVectorReadback> {
+        const response = await this.readCognitiveEventVectorRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+
 }
 
+/**
+ * @export
+ */
+export const BrowseCognitiveScopesKindEnum = {
+    Life: 'life',
+    Conversation: 'conversation',
+    Request: 'request'
+} as const;
+export type BrowseCognitiveScopesKindEnum = typeof BrowseCognitiveScopesKindEnum[keyof typeof BrowseCognitiveScopesKindEnum];
 /**
  * @export
  */
@@ -298,3 +518,14 @@ export const ListCognitiveScopesKindEnum = {
     Request: 'request'
 } as const;
 export type ListCognitiveScopesKindEnum = typeof ListCognitiveScopesKindEnum[keyof typeof ListCognitiveScopesKindEnum];
+/**
+ * @export
+ */
+export const ReadCognitiveEventVectorKindEnum = {
+    OuterWhole: 'outer_whole',
+    MaterialWhole: 'material_whole',
+    MaterialMember: 'material_member',
+    CueMember: 'cue_member',
+    Time: 'time'
+} as const;
+export type ReadCognitiveEventVectorKindEnum = typeof ReadCognitiveEventVectorKindEnum[keyof typeof ReadCognitiveEventVectorKindEnum];

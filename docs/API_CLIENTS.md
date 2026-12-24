@@ -33,12 +33,18 @@ embedding = hermes.embed_text("Pick up the red block")
 Every response inherits from `ServiceResponse`, so test fixtures and CLI commands can treat all service calls uniformly:
 
 ```python
-response = sophia.get_state(limit=5)
+response = sophia.get_state()
 if not response.success:
     raise RuntimeError(response.error)
 
-state = response.data  # already serialized via SDK model.to_dict()
+state = response.data["state"]
+history = sophia.get_state_history(limit=5, model_type="CWM_G")
 ```
+
+With no arguments, `get_state()` reads the current snapshot. Existing callers
+that supply a limit or model type get persisted history from `/cwm`. That
+endpoint accepts up to 100 records and an ISO timestamp cutoff. A nonempty
+opaque cursor returns a structured error with the supported alternative.
 
 ### Regenerating the Python SDKs
 

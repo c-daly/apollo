@@ -2,6 +2,7 @@
 .npmignore
 .openapi-generator-ignore
 README.md
+docs/AssociationCandidate.md
 docs/AssociationContribution.md
 docs/AssociationDetail.md
 docs/AssociationMention.md
@@ -28,6 +29,9 @@ docs/LLMMessage.md
 docs/LLMRequest.md
 docs/LLMResponse.md
 docs/LLMUsage.md
+docs/LanguageRealization.md
+docs/LanguageRealizationApi.md
+docs/LanguageRealizationRequest.md
 docs/MaintenanceDetail.md
 docs/ReceiptDetail.md
 docs/SimpleNlp200Response.md
@@ -39,8 +43,10 @@ docs/TextToSpeechRequest.md
 package.json
 src/apis/CognitiveInspectionApi.ts
 src/apis/DefaultApi.ts
+src/apis/LanguageRealizationApi.ts
 src/apis/index.ts
 src/index.ts
+src/models/AssociationCandidate.ts
 src/models/AssociationContribution.ts
 src/models/AssociationDetail.ts
 src/models/AssociationMention.ts
@@ -65,6 +71,8 @@ src/models/LLMMessage.ts
 src/models/LLMRequest.ts
 src/models/LLMResponse.ts
 src/models/LLMUsage.ts
+src/models/LanguageRealization.ts
+src/models/LanguageRealizationRequest.ts
 src/models/MaintenanceDetail.ts
 src/models/ReceiptDetail.ts
 src/models/SimpleNlp200Response.ts

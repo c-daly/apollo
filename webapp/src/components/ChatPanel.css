@@ -187,6 +187,41 @@
   }
 }
 
-.chat-investigation-link { padding: .5rem 1rem; text-align: right; }
-.chat-investigation-link a, .chat-turn-link { font-size: .78rem; color: #9998ff; text-underline-offset: .15em; }
-@media (prefers-color-scheme: light) { .chat-investigation-link a, .chat-turn-link { color: #5149ac; } }
+.chat-investigation-link {
+  padding: 0.5rem 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.chat-investigation-link a,
+.chat-turn-link {
+  font-size: 0.78rem;
+  color: #9998ff;
+  text-underline-offset: 0.15em;
+}
+
+.chat-investigation-link button {
+  font-size: 0.78rem;
+  padding: 0.3rem 0.6rem;
+  color: inherit;
+  background: transparent;
+  border: 1px solid #666;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.chat-history-status {
+  margin-right: auto;
+  opacity: 0.75;
+  font-size: 0.78rem;
+}
+
+@media (prefers-color-scheme: light) {
+  .chat-investigation-link a,
+  .chat-turn-link {
+    color: #5149ac;
+  }
+}

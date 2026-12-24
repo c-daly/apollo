@@ -16,9 +16,9 @@ Next, try it out.
 ```ts
 import {
   Configuration,
-  PlanningApi,
+  CognitiveInspectionApi,
 } from '@logos/sophia-sdk';
-import type { CreatePlanRequest } from '@logos/sophia-sdk';
+import type { BrowseCognitiveScopesRequest } from '@logos/sophia-sdk';
 
 async function example() {
   console.log("🚀 Testing @logos/sophia-sdk SDK...");
@@ -26,15 +26,25 @@ async function example() {
     // Configure HTTP bearer authorization: bearerAuth
     accessToken: "YOUR BEARER TOKEN",
   });
-  const api = new PlanningApi(config);
+  const api = new CognitiveInspectionApi(config);
 
   const body = {
-    // PlanRequest
-    planRequest: ...,
-  } satisfies CreatePlanRequest;
+    // 'life' | 'conversation' | 'request' (optional)
+    kind: kind_example,
+    // string (optional)
+    lifeId: lifeId_example,
+    // string (optional)
+    conversationId: conversationId_example,
+    // string (optional)
+    requestId: requestId_example,
+    // string (optional)
+    cursor: cursor_example,
+    // number (optional)
+    limit: 56,
+  } satisfies BrowseCognitiveScopesRequest;
 
   try {
-    const data = await api.createPlan(body);
+    const data = await api.browseCognitiveScopes(body);
     console.log(data);
   } catch (error) {
     console.error(error);
@@ -54,24 +64,71 @@ All URIs are relative to *http://localhost:8000*
 
 | Class | Method | HTTP request | Description
 | ----- | ------ | ------------ | -------------
+*CognitiveInspectionApi* | [**browseCognitiveScopes**](docs/CognitiveInspectionApi.md#browsecognitivescopes) | **GET** /diagnostics/cognition/browse | Browse retained lives, conversations and requests
+*CognitiveInspectionApi* | [**getCognitiveEvent**](docs/CognitiveInspectionApi.md#getcognitiveevent) | **GET** /diagnostics/cognition/events/{record_id} | Read an observed cognitive stage
+*CognitiveInspectionApi* | [**listCognitiveInteractions**](docs/CognitiveInspectionApi.md#listcognitiveinteractions) | **GET** /diagnostics/cognition/interactions | Browse recorded HCG and associative interactions
+*CognitiveInspectionApi* | [**listCognitiveScopes**](docs/CognitiveInspectionApi.md#listcognitivescopes) | **GET** /diagnostics/cognition/scopes | List observed inspection scopes
+*CognitiveInspectionApi* | [**listCognitiveTimeline**](docs/CognitiveInspectionApi.md#listcognitivetimeline) | **GET** /diagnostics/cognition/timeline | Read the cognitive investigation timeline
+*CognitiveInspectionApi* | [**readCognitiveEventMaterial**](docs/CognitiveInspectionApi.md#readcognitiveeventmaterial) | **GET** /diagnostics/cognition/events/{record_id}/readback | Read back identified retained material
+*CognitiveInspectionApi* | [**readCognitiveEventVector**](docs/CognitiveInspectionApi.md#readcognitiveeventvector) | **GET** /diagnostics/cognition/events/{record_id}/vectors | Read one actual retained vector
+*ConversationApi* | [**listConversationMessages**](docs/ConversationApi.md#listconversationmessages) | **GET** /conversations/messages | Replay completed conversation utterances
 *PlanningApi* | [**createPlan**](docs/PlanningApi.md#createplan) | **POST** /plan | Create plan
 *PlanningApi* | [**runSimulation**](docs/PlanningApi.md#runsimulation) | **POST** /simulate | Run capability simulation
 *SystemApi* | [**healthCheck**](docs/SystemApi.md#healthcheck) | **GET** /health | Health check
-*WorldModelApi* | [**getState**](docs/WorldModelApi.md#getstate) | **GET** /state | Stream world-model state
+*WorldModelApi* | [**getState**](docs/WorldModelApi.md#getstate) | **GET** /state | Read current world state
+*WorldModelApi* | [**listCwmStateHistory**](docs/WorldModelApi.md#listcwmstatehistory) | **GET** /state/cwm | List recent CWM state emissions
+*WorldModelApi* | [**listPersistedCwmStates**](docs/WorldModelApi.md#listpersistedcwmstates) | **GET** /cwm | List persisted CWM states
 
 
 ### Models
 
+- [ArtifactReference](docs/ArtifactReference.md)
+- [AssociationCandidate](docs/AssociationCandidate.md)
+- [AssociationContribution](docs/AssociationContribution.md)
+- [AssociationDetail](docs/AssociationDetail.md)
+- [AssociationMention](docs/AssociationMention.md)
+- [AssociationSupport](docs/AssociationSupport.md)
+- [BaselineRun](docs/BaselineRun.md)
+- [BindingDetail](docs/BindingDetail.md)
+- [BindingReference](docs/BindingReference.md)
+- [BodyDetail](docs/BodyDetail.md)
 - [CWMAGraphData](docs/CWMAGraphData.md)
 - [CWMAGraphDataValidation](docs/CWMAGraphDataValidation.md)
 - [CWMESentimentData](docs/CWMESentimentData.md)
 - [CWMGImaginedData](docs/CWMGImaginedData.md)
 - [CWMState](docs/CWMState.md)
-- [CWMStateData](docs/CWMStateData.md)
-- [CWMStateLinks](docs/CWMStateLinks.md)
+- [CWMStateListResponse](docs/CWMStateListResponse.md)
+- [CWMStateResponse](docs/CWMStateResponse.md)
+- [CaseResult](docs/CaseResult.md)
+- [CheckpointDetail](docs/CheckpointDetail.md)
+- [CognitiveCorrelation](docs/CognitiveCorrelation.md)
+- [ContextDetail](docs/ContextDetail.md)
+- [ConversationMessagePage](docs/ConversationMessagePage.md)
+- [ConversationUtterance](docs/ConversationUtterance.md)
+- [DeliveryDetail](docs/DeliveryDetail.md)
+- [Detail](docs/Detail.md)
+- [EvidenceReference](docs/EvidenceReference.md)
+- [GraphDetail](docs/GraphDetail.md)
+- [GraphMention](docs/GraphMention.md)
 - [HealthResponse](docs/HealthResponse.md)
+- [InspectionBrowsePage](docs/InspectionBrowsePage.md)
+- [InspectionBrowseScope](docs/InspectionBrowseScope.md)
+- [InspectionPage](docs/InspectionPage.md)
+- [InspectionReadback](docs/InspectionReadback.md)
+- [InspectionRecord](docs/InspectionRecord.md)
+- [InspectionScope](docs/InspectionScope.md)
+- [InspectionScopePage](docs/InspectionScopePage.md)
+- [InspectionScopeSummary](docs/InspectionScopeSummary.md)
+- [InspectionVector](docs/InspectionVector.md)
+- [InspectionVectorReadback](docs/InspectionVectorReadback.md)
+- [MaintenanceDetail](docs/MaintenanceDetail.md)
+- [Measurement](docs/Measurement.md)
 - [PlanRequest](docs/PlanRequest.md)
+- [PlanRequestGoal](docs/PlanRequestGoal.md)
 - [PlanResponse](docs/PlanResponse.md)
+- [PlanStep](docs/PlanStep.md)
+- [ReceiptDetail](docs/ReceiptDetail.md)
+- [RunManifest](docs/RunManifest.md)
 - [SimulationRequest](docs/SimulationRequest.md)
 - [SimulationResponse](docs/SimulationResponse.md)
 - [StateResponse](docs/StateResponse.md)
@@ -92,7 +149,7 @@ This TypeScript SDK client supports the [Fetch API](https://fetch.spec.whatwg.or
 and is automatically generated by the
 [OpenAPI Generator](https://openapi-generator.tech) project:
 
-- API version: `0.2.0`
+- API version: `0.3.0`
 - Package version: `0.1.0`
 - Generator version: `7.17.0`
 - Build package: `org.openapitools.codegen.languages.TypeScriptFetchClientCodegen`

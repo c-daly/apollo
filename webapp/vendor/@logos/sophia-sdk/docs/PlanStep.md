@@ -1,32 +1,30 @@
 
-# CWMStateLinks
+# PlanStep
 
 
 ## Properties
 
 Name | Type
 ------------ | -------------
-`processIds` | Array&lt;string&gt;
-`planId` | string
-`entityIds` | Array&lt;string&gt;
-`mediaSampleId` | string
-`personaEntryId` | string
-`talosRunId` | string
+`id` | string
+`name` | string
+`type` | string
+`actionType` | string
+`target` | string
 
 ## Example
 
 ```typescript
-import type { CWMStateLinks } from '@logos/sophia-sdk'
+import type { PlanStep } from '@logos/sophia-sdk'
 
 // TODO: Update the object below with actual values
 const example = {
-  "processIds": null,
-  "planId": null,
-  "entityIds": null,
-  "mediaSampleId": null,
-  "personaEntryId": null,
-  "talosRunId": null,
-} satisfies CWMStateLinks
+  "id": null,
+  "name": null,
+  "type": null,
+  "actionType": null,
+  "target": null,
+} satisfies PlanStep
 
 console.log(example)
 
@@ -35,7 +33,7 @@ const exampleJSON: string = JSON.stringify(example)
 console.log(exampleJSON)
 
 // Parse the JSON string back to an object
-const exampleParsed = JSON.parse(exampleJSON) as CWMStateLinks
+const exampleParsed = JSON.parse(exampleJSON) as PlanStep
 console.log(exampleParsed)
 ```
 

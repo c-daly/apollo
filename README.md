@@ -221,6 +221,14 @@ SOPHIA_API_KEY="sophia_dev" SOPHIA_PORT="47000" python -m hermes.main
 
 See [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md) for the complete authentication chain, common issues, and troubleshooting.
 
+For an isolated run with dependencies already installed, use
+`./scripts/run_apollo.sh --preinstalled --skip-infra` from a dedicated checkout.
+Provide a dedicated `APOLLO_RUNTIME_DIR` for PID files and logs, `NEO4J_URI`,
+`REDIS_HOST` and `REDIS_PORT`, and `MILVUS_HOST` and `MILVUS_PORT` for the running
+test stores. Supply any required store credentials and use free service ports
+when running alongside another stack. This mode saves the browser's service
+settings in the Vite process environment and disables demo seeding.
+
 ### Shared SDK Clients
 
 Apollo CLI now depends exclusively on the generated Python SDKs that live in the [`logos`](https://github.com/c-daly/logos) repository:

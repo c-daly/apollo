@@ -227,28 +227,17 @@ class TestCompleteWorkflow:
 
     @pytest.mark.slow
     def test_goal_to_plan_to_state(self, sophia_client, neo4j_driver, unique_id: str):
-        """Test workflow: submit goal → generate plan → verify state."""
-        # Step 1: Submit command
+        """Read a plan response and the current world state through Apollo."""
         response = sophia_client.send_command(f"pick up test object {unique_id}")
         assert response.success, f"Command failed: {response.error}"
+        assert isinstance(response.data, dict)
+        assert response.data["plan_id"]
+        assert isinstance(response.data["plan"], list)
 
-        # Step 2: Verify plan was generated
-        if response.data:
-            plan = response.data.get("plan") or response.data
-            assert isinstance(plan, (dict, list))
-
-        # Step 3: Check state reflects command was processed.
         state_response = sophia_client.get_state()
-        if not state_response.success:
-            error = state_response.error or ""
-            if (
-                "validation error for StateResponse\nstates\n" in error
-                and "Input should be a valid list" in error
-            ):
-                pytest.skip(
-                    "Sophia GET /state returns the legacy current-state object; Foundry StateResponse requires a states list"
-                )
-            pytest.fail(f"State retrieval failed: {error}")
+        assert state_response.success, f"State retrieval failed: {state_response.error}"
+        assert isinstance(state_response.data, dict)
+        assert isinstance(state_response.data["state"], dict)
 
     @pytest.mark.slow
     def test_persona_entry_to_retrieval(

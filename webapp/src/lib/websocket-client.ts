@@ -64,7 +64,7 @@ export class HCGWebSocketClient<TMessage = WebSocketMessage> {
 
   constructor(config: WebSocketClientConfig = {}) {
     const hcgConfig = getHCGConfig()
-    this.url = config.url || hcgConfig.wsUrl || 'ws://localhost:8765'
+    this.url = config.url ?? hcgConfig.wsUrl
     this.maxReconnectAttempts = config.maxReconnectAttempts || 20
     this.backoff = new ExponentialBackoff(
       config.reconnectInterval || 1000,
@@ -73,6 +73,7 @@ export class HCGWebSocketClient<TMessage = WebSocketMessage> {
   }
 
   connect(): void {
+    if (!this.url) return
     if (this.ws && this.ws.readyState !== WebSocket.CLOSED) {
       return
     }
@@ -270,8 +271,8 @@ function ensureWsBase(baseUrl: string): string {
 }
 
 function buildHcgWsUrl(): string {
-  const config = getHCGConfig()
-  const base = config.wsUrl || config.apiUrl || 'http://localhost:8082'
+  const base = getHCGConfig().wsUrl
+  if (!base) return ''
   const target = ensureWsBase(base).replace(/\/$/, '')
   if (target.endsWith('/ws/hcg')) {
     return target

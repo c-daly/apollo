@@ -1,5 +1,6 @@
 /* tslint:disable */
 /* eslint-disable */
+export * from './AssociationCandidate';
 export * from './AssociationContribution';
 export * from './AssociationDetail';
 export * from './AssociationMention';
@@ -24,6 +25,8 @@ export * from './LLMMessage';
 export * from './LLMRequest';
 export * from './LLMResponse';
 export * from './LLMUsage';
+export * from './LanguageRealization';
+export * from './LanguageRealizationRequest';
 export * from './MaintenanceDetail';
 export * from './ReceiptDetail';
 export * from './SimpleNlp200Response';

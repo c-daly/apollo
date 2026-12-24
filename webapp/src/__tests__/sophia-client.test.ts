@@ -38,19 +38,25 @@ describe('SophiaClient', () => {
     )
   })
 
-  it('fetches agent state via /state', async () => {
+  it('reads the current state snapshot from /state without history filters', async () => {
+    const timestamp = '2026-01-04T12:00:00Z'
     const stateResponse = {
-      states: [],
-      cursor: 'next',
+      state_id: 'current_state',
+      state: { red_block: { location: 'bin' } },
+      timestamp,
     }
     fetchMock.mockResolvedValueOnce(jsonResponse(stateResponse))
 
     const result = await client.getState()
 
     expect(result.success).toBe(true)
-    expect(result.data).toEqual(stateResponse)
+    expect(result.data).toEqual({
+      stateId: 'current_state',
+      state: stateResponse.state,
+      timestamp: new Date(timestamp),
+    })
     expect(fetchMock).toHaveBeenCalledWith(
-      'http://test-sophia:8080/state?limit=10',
+      'http://test-sophia:8080/state',
       expect.objectContaining({
         method: 'GET',
       })
@@ -58,20 +64,101 @@ describe('SophiaClient', () => {
   })
 
   it('creates a goal by calling /plan', async () => {
+    const goal = {
+      description: 'Place the red block in the bin',
+      target_state: 'red_block_in_bin',
+    }
+    const createdAt = '2026-01-04T12:00:00Z'
     const planResponse = {
       plan_id: 'plan-123',
-      status: 'accepted',
-      states: [],
+      goal,
+      created_at: createdAt,
+      plan: [
+        {
+          id: 'move',
+          name: 'Move',
+          type: 'action',
+          action_type: 'MOVE',
+          target: 'bin',
+        },
+      ],
     }
-    fetchMock.mockResolvedValueOnce(jsonResponse(planResponse))
+    fetchMock.mockResolvedValueOnce(jsonResponse(planResponse, { status: 201 }))
 
-    const result = await client.createGoal({ goal: 'Inspect the kitchen' })
+    const result = await client.createGoal({
+      goal: goal.description,
+      targetState: goal.target_state,
+    })
 
     expect(result.success).toBe(true)
     expect(result.data?.planId).toBe('plan-123')
+    expect(result.data?.createdAt).toEqual(new Date(createdAt))
+    expect(result.data?.plan).toEqual([
+      {
+        id: 'move',
+        name: 'Move',
+        type: 'action',
+        actionType: 'MOVE',
+        target: 'bin',
+      },
+    ])
     expect(fetchMock).toHaveBeenCalledWith(
       'http://test-sophia:8080/plan',
-      expect.objectContaining({ method: 'POST' })
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ goal }),
+      })
+    )
+  })
+
+  it('retains the string goal body on the legacy endpoint', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ detail: 'Not Found' }, { status: 404 })
+    )
+    fetchMock.mockResolvedValueOnce(jsonResponse({ plan_id: 'legacy-plan' }))
+    const goal = {
+      goal: 'Go to the bin',
+      priority: 'high',
+      metadata: { source: 'test' },
+    }
+
+    const result = await client.createGoal(goal)
+
+    expect(result.success).toBe(true)
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      'http://test-sophia:8080/api/goals',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify(goal) })
+    )
+  })
+
+  it('reads CWM history without losing state provenance', async () => {
+    const cwm = {
+      states: [
+        {
+          state_id: 'cwm_a_123',
+          model_type: 'CWM_A',
+          source: 'sophia_api',
+          timestamp: '2026-01-04T12:00:00Z',
+          confidence: 1,
+          status: 'observed',
+          links: { state_id: 'current_state' },
+          tags: ['observed'],
+          data: { changes: [] },
+        },
+      ],
+      total: 1,
+      model_type: 'cwm_a',
+    }
+    fetchMock.mockResolvedValueOnce(jsonResponse(cwm))
+
+    const result = await client.getCWMStates({ types: 'cwm_a', limit: 10 })
+
+    expect(result.success).toBe(true)
+    expect(result.data).toEqual(cwm)
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://test-sophia:8080/cwm?types=cwm_a&limit=10',
+      expect.objectContaining({ method: 'GET' })
     )
   })
 
@@ -144,7 +231,9 @@ describe('SophiaClient', () => {
         cwm_state_id: 'cwm_e_xyz789',
         timestamp: '2026-01-04T12:00:00Z',
       }
-      fetchMock.mockResolvedValueOnce(jsonResponse(createResponse, { status: 201 }))
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse(createResponse, { status: 201 })
+      )
 
       const result = await client.createPersonaEntry({
         entry_type: 'decision',
@@ -281,7 +370,9 @@ describe('SophiaClient', () => {
     it('gets HCG snapshot', async () => {
       const snapshotResponse = {
         entities: [{ id: 'entity-1', type: 'state', name: 'test' }],
-        edges: [{ id: 'edge-1', source_id: 'a', target_id: 'b', edge_type: 'CAUSES' }],
+        edges: [
+          { id: 'edge-1', source_id: 'a', target_id: 'b', edge_type: 'CAUSES' },
+        ],
         entity_count: 1,
         edge_count: 1,
       }
@@ -299,7 +390,13 @@ describe('SophiaClient', () => {
 
     it('gets HCG entities', async () => {
       const entitiesResponse = [
-        { id: 'entity-1', type: 'state', name: 'Test State', properties: {}, labels: [] },
+        {
+          id: 'entity-1',
+          type: 'state',
+          name: 'Test State',
+          properties: {},
+          labels: [],
+        },
       ]
       fetchMock.mockResolvedValueOnce(jsonResponse(entitiesResponse))
 
@@ -343,7 +440,13 @@ describe('SophiaClient', () => {
 
     it('gets HCG edges', async () => {
       const edgesResponse = [
-        { id: 'edge-1', source_id: 'a', target_id: 'b', edge_type: 'CAUSES', properties: {} },
+        {
+          id: 'edge-1',
+          source_id: 'a',
+          target_id: 'b',
+          edge_type: 'CAUSES',
+          properties: {},
+        },
       ]
       fetchMock.mockResolvedValueOnce(jsonResponse(edgesResponse))
 
@@ -406,7 +509,12 @@ describe('SophiaClient', () => {
     it('fetches the HCG type layer from /hcg/types with a limit', async () => {
       const typesResponse = [
         { uuid: 't-1', name: 'entity', member_count: 1235, parent: 'node' },
-        { uuid: 't-2', name: 'chemical substance', member_count: 78, parent: 'agent' },
+        {
+          uuid: 't-2',
+          name: 'chemical substance',
+          member_count: 78,
+          parent: 'agent',
+        },
       ]
       fetchMock.mockResolvedValueOnce(jsonResponse(typesResponse))
 
@@ -426,9 +534,7 @@ describe('SophiaClient', () => {
           { uuid: 'n-1', name: 'social plant', type: 'entity', properties: {} },
           { uuid: 'n-2', name: 'mutual aid', type: 'entity', properties: {} },
         ],
-        edges: [
-          { id: 'e-1', source: 'n-1', target: 'n-2', relation: 'IS_A' },
-        ],
+        edges: [{ id: 'e-1', source: 'n-1', target: 'n-2', relation: 'IS_A' }],
         metadata: {
           root: 'n-1',
           depth: 1,
@@ -456,7 +562,13 @@ describe('SophiaClient', () => {
         jsonResponse({
           nodes: [],
           edges: [],
-          metadata: { root: 'a/b', depth: 1, reified: false, node_count: 0, edge_count: 0 },
+          metadata: {
+            root: 'a/b',
+            depth: 1,
+            reified: false,
+            node_count: 0,
+            edge_count: 0,
+          },
         })
       )
 
