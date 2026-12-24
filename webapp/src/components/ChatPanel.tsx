@@ -86,6 +86,21 @@ function ChatPanel() {
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const activeTurnRef = useRef<ChatTurn | null>(null)
 
+  const resetConversation = useCallback(() => {
+    const turn = activeTurnRef.current
+    activeTurnRef.current = null
+    turn?.controller.abort()
+    const identity = { conversationId: newChatId() }
+    identityRef.current = identity
+    rememberConversation(identity)
+    setConversationId(identity.conversationId)
+    updateMessages(() => [greeting()])
+    setErrorMessage(null)
+    setHistoryStatus('loading')
+    setReplayGate(false)
+    setIsLoading(false)
+  }, [setReplayGate, updateMessages])
+
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }
@@ -144,6 +159,13 @@ function ChatPanel() {
             signal: controller.signal,
           }
         )
+        if (!isCurrent()) return
+        if (identity.lifeId && response.status === 409) {
+          // Sophia returned a conflict for the pinned life. Start with a fresh
+          // identity and keep unsent input for the new conversation.
+          resetConversation()
+          return
+        }
         if (!response.ok) throw new Error('Conversation history unavailable')
         const page = parseConversationPage(
           await response.json(),
@@ -187,22 +209,17 @@ function ChatPanel() {
       if (timer !== undefined) clearTimeout(timer)
       if (replayDeadline !== undefined) clearTimeout(replayDeadline)
     }
-  }, [apolloApiBase, conversationId, setReplayGate, updateMessages])
+  }, [
+    apolloApiBase,
+    conversationId,
+    resetConversation,
+    setReplayGate,
+    updateMessages,
+  ])
 
   const startNewConversation = () => {
-    const turn = activeTurnRef.current
-    activeTurnRef.current = null
-    turn?.controller.abort()
-    const identity = { conversationId: newChatId() }
-    identityRef.current = identity
-    rememberConversation(identity)
-    setConversationId(identity.conversationId)
-    updateMessages(() => [greeting()])
     setInput('')
-    setErrorMessage(null)
-    setHistoryStatus('loading')
-    setReplayGate(false)
-    setIsLoading(false)
+    resetConversation()
   }
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {

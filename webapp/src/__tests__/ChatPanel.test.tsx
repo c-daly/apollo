@@ -5,6 +5,7 @@ import {
   rememberConversation,
   mergeConversationPage,
   parseConversationPage,
+  restoreConversation,
   type ChatMessage,
 } from '../lib/chat-conversation'
 
@@ -386,6 +387,94 @@ const replayRow = (
   text,
   kind: 'foreground',
   occurred_at: '2026-12-23T10:00:00Z',
+})
+
+it('starts fresh after a pinned life conflicts and keeps an unsent draft', async () => {
+  const priorConversation = 'resumed-conversation'
+  const priorLife = 'resumed-life'
+  rememberConversation({ conversationId: priorConversation, lifeId: priorLife })
+  let priorPolls = 0
+  let rotated = false
+  const requests: {
+    messages: { role: string; content: string }[]
+    metadata: Record<string, string | number>
+  }[] = []
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    const path = new URL(String(url))
+    if (path.pathname.endsWith('/api/chat/stream')) {
+      const request = JSON.parse(String(init?.body))
+      requests.push(request)
+      return streamReply(
+        'reply in the new life',
+        request.metadata.conversation_id,
+        'new-request'
+      )
+    }
+    const conversationId = path.searchParams.get('conversation_id')
+    if (conversationId === priorConversation) {
+      expect(path.searchParams.get('life_id')).toBe(priorLife)
+      priorPolls += 1
+      if (rotated) return new Response(null, { status: 409 })
+      if (priorPolls === 2) return new Response(null, { status: 503 })
+      const after = Number(path.searchParams.get('after_sequence'))
+      const rows = [
+        replayRow(1, 'assistant', 'old-1', 'prior-life answer'),
+        ...(priorPolls > 2
+          ? [replayRow(2, 'assistant', 'old-2', 'same-life recovery')]
+          : []),
+      ]
+      return Response.json({
+        version: 1,
+        life_id: priorLife,
+        conversation_id: conversationId,
+        through_sequence: rows.length,
+        next_sequence: rows.length,
+        has_more: false,
+        messages: rows.filter(row => row.sequence > after),
+      })
+    }
+    expect(rotated).toBe(true)
+    expect(path.searchParams.get('after_sequence')).toBe('0')
+    return Response.json({
+      version: 1,
+      life_id: 'new-life',
+      conversation_id: conversationId,
+      through_sequence: 0,
+      next_sequence: 0,
+      has_more: false,
+      messages: [],
+    })
+  })
+
+  render(<ChatPanel />)
+  await screen.findByText('prior-life answer')
+  await screen.findByText('Conversation history unavailable', undefined, {
+    timeout: 3000,
+  })
+  expect(restoreConversation().conversationId).toBe(priorConversation)
+  await screen.findByText('same-life recovery', undefined, { timeout: 3000 })
+  expect(screen.getByText('prior-life answer')).toBeInTheDocument()
+  fireEvent.change(screen.getByRole('textbox'), {
+    target: { value: 'keep this draft' },
+  })
+  rotated = true
+
+  await waitFor(() => expect(restoreConversation().lifeId).toBe('new-life'), {
+    timeout: 3000,
+  })
+  const { conversationId } = restoreConversation()
+  expect(conversationId).not.toBe(priorConversation)
+  expect(screen.queryByText('prior-life answer')).not.toBeInTheDocument()
+  expect(screen.queryByText('same-life recovery')).not.toBeInTheDocument()
+  expect(screen.getByRole('textbox')).toHaveValue('keep this draft')
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  await screen.findByText('reply in the new life')
+  expect(requests).toHaveLength(1)
+  expect(requests[0].metadata.conversation_id).toBe(conversationId)
+  expect(requests[0].metadata.message_count).toBe(2)
+  expect(requests[0].messages.slice(-1)).toEqual([
+    { role: 'user', content: 'keep this draft' },
+  ])
 })
 
 it('reconciles older replayed utterances ahead of foreground messages that acquire sequenced identities', () => {
