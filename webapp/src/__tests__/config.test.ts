@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import {
   loadConfig,
   getSophiaConfig,
@@ -11,6 +11,42 @@ import {
 } from '../lib/config'
 
 describe('Config', () => {
+  describe('graph streaming', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs()
+      vi.unstubAllGlobals()
+      vi.resetModules()
+    })
+
+    it.each([
+      ['', null],
+      ['ws://127.0.0.1:48765', 'ws://127.0.0.1:48765/ws/hcg'],
+    ])(
+      'keeps graph stream %s separate from diagnostics',
+      async (url, expected) => {
+        vi.stubEnv('VITE_HCG_API_URL', 'http://127.0.0.1:47001')
+        vi.stubEnv('VITE_HCG_WS_URL', url)
+        const socket = vi.fn()
+        vi.stubGlobal('WebSocket', socket)
+        vi.resetModules()
+        const { hcgWebSocket, diagnosticsWebSocket } = await import(
+          '../lib/websocket-client'
+        )
+        expect(validateConfig()).not.toContain('VITE_HCG_WS_URL')
+        hcgWebSocket.connect()
+        if (expected) {
+          expect(socket).toHaveBeenCalledWith(expected)
+        } else {
+          expect(socket).not.toHaveBeenCalled()
+        }
+        diagnosticsWebSocket.connect()
+        expect(socket).toHaveBeenLastCalledWith(
+          'ws://127.0.0.1:47001/ws/diagnostics'
+        )
+      }
+    )
+  })
+
   describe('loadConfig', () => {
     it('should load config from environment', () => {
       const loadedConfig = loadConfig()
