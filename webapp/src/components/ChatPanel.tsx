@@ -1,4 +1,11 @@
-import { useState, useRef, useEffect, useMemo, type FormEvent } from 'react'
+import {
+  useState,
+  useRef,
+  useEffect,
+  useMemo,
+  useCallback,
+  type FormEvent,
+} from 'react'
 import { DEFAULT_SYSTEM_PROMPT, type ChatHistoryMessage } from '../lib/chat-llm'
 import {
   getHermesConfig,
@@ -7,16 +14,17 @@ import {
 } from '../lib/config'
 import { sophiaClient } from '../lib/sophia-client'
 import type { PersonaEntryFull } from '../lib/sophia-client'
+import {
+  mergeConversationPage,
+  newChatId,
+  orderRetainedMessages,
+  parseConversationPage,
+  rememberConversation,
+  restoreConversation,
+  type ChatMessage as Message,
+  type ForegroundTurn,
+} from '../lib/chat-conversation'
 import './ChatPanel.css'
-
-interface Message {
-  id: string
-  role: 'user' | 'assistant'
-  content: string
-  timestamp: Date
-  requestId?: string
-  conversationId?: string
-}
 
 const CHAT_METADATA = {
   surface: 'apollo-webapp.chat-panel',
@@ -24,6 +32,22 @@ const CHAT_METADATA = {
 }
 
 const PERSONA_CONTEXT_LIMIT = 5
+const CONVERSATION_POLL_INTERVAL = 1000
+const HISTORY_CATCHUP_BUDGET = 1500
+
+function greeting(): Message {
+  return {
+    id: 'welcome',
+    role: 'assistant',
+    content:
+      "Hello! I'm Apollo, connected to the Hermes LLM gateway. Ask me to summarize state, translate commands, or reason about plans.",
+    timestamp: new Date(),
+  }
+}
+
+interface ChatTurn extends ForegroundTurn {
+  controller: AbortController
+}
 
 function ChatPanel() {
   const hermesConfig = useMemo(() => getHermesConfig(), [])
@@ -31,25 +55,36 @@ function ChatPanel() {
     () => (getHCGConfig().apiUrl || 'http://localhost:8082').replace(/\/$/, ''),
     []
   )
-  const sessionIdRef = useRef<string>(
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+  const [initialIdentity] = useState(restoreConversation)
+  const identityRef = useRef(initialIdentity)
+  const [conversationId, setConversationId] = useState(
+    initialIdentity.conversationId
   )
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      id: '1',
-      role: 'assistant',
-      content:
-        "Hello! I'm Apollo, connected to the Hermes LLM gateway. Ask me to summarize state, translate commands, or reason about plans.",
-      timestamp: new Date(),
+  const [messages, setMessages] = useState<Message[]>(() => [greeting()])
+  const messagesRef = useRef(messages)
+  const updateMessages = useCallback(
+    (update: (current: Message[]) => Message[]) => {
+      messagesRef.current = update(messagesRef.current)
+      setMessages(messagesRef.current)
     },
-  ])
+    []
+  )
   const [input, setInput] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [historyStatus, setHistoryStatus] = useState<
+    'loading' | 'available' | 'unavailable'
+  >('loading')
+  const [replayPending, setReplayPending] = useState(
+    initialIdentity.lifeId !== undefined
+  )
+  const replayPendingRef = useRef(replayPending)
+  const setReplayGate = useCallback((pending: boolean) => {
+    replayPendingRef.current = pending
+    setReplayPending(pending)
+  }, [])
   const messagesEndRef = useRef<HTMLDivElement>(null)
-  const abortControllerRef = useRef<AbortController | null>(null)
+  const activeTurnRef = useRef<ChatTurn | null>(null)
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -60,34 +95,149 @@ function ChatPanel() {
   }, [messages])
   useEffect(() => {
     return () => {
-      abortControllerRef.current?.abort()
+      const turn = activeTurnRef.current
+      activeTurnRef.current = null
+      turn?.controller.abort()
     }
   }, [])
 
+  useEffect(() => {
+    const controller = new AbortController()
+    let cursor = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let replayDeadline: ReturnType<typeof setTimeout> | undefined
+    let catchingUp = false
+    let polling = true
+    const isCurrent = () =>
+      polling && identityRef.current.conversationId === conversationId
+    const endReplay = (status: 'available' | 'unavailable') => {
+      catchingUp = false
+      if (replayDeadline !== undefined) clearTimeout(replayDeadline)
+      setReplayGate(false)
+      setHistoryStatus(status)
+    }
+    const startReplay = () => {
+      if (catchingUp) return
+      catchingUp = true
+      setHistoryStatus('loading')
+      setReplayGate(true)
+      replayDeadline = setTimeout(() => {
+        // A slow or missing owner must never indefinitely hold up foreground work.
+        if (isCurrent()) setReplayGate(false)
+      }, HISTORY_CATCHUP_BUDGET)
+    }
+    if (identityRef.current.lifeId) startReplay()
+
+    const poll = async () => {
+      if (!isCurrent()) return
+      let more = false
+      try {
+        const identity = identityRef.current
+        const params = new URLSearchParams({
+          conversation_id: conversationId,
+          after_sequence: String(cursor),
+        })
+        if (identity.lifeId) params.set('life_id', identity.lifeId)
+        const response = await fetch(
+          `${apolloApiBase}/api/chat/messages?${params}`,
+          {
+            signal: controller.signal,
+          }
+        )
+        if (!response.ok) throw new Error('Conversation history unavailable')
+        const page = parseConversationPage(
+          await response.json(),
+          identity,
+          cursor
+        )
+        if (!isCurrent()) return
+
+        if (!identity.lifeId) {
+          identityRef.current = { ...identity, lifeId: page.life_id }
+          rememberConversation(identityRef.current)
+        }
+        const merged = mergeConversationPage(
+          messagesRef.current,
+          page,
+          activeTurnRef.current
+        )
+        if (merged.messages !== messagesRef.current)
+          updateMessages(() => merged.messages)
+        if (merged.complete) {
+          cursor = page.next_sequence
+          more = page.has_more
+        }
+        if (more || !merged.complete) startReplay()
+        else endReplay('available')
+      } catch {
+        if (isCurrent()) endReplay('unavailable')
+      } finally {
+        if (isCurrent()) {
+          timer = setTimeout(
+            () => void poll(),
+            more ? 0 : CONVERSATION_POLL_INTERVAL
+          )
+        }
+      }
+    }
+    void poll()
+    return () => {
+      polling = false
+      controller.abort()
+      if (timer !== undefined) clearTimeout(timer)
+      if (replayDeadline !== undefined) clearTimeout(replayDeadline)
+    }
+  }, [apolloApiBase, conversationId, setReplayGate, updateMessages])
+
+  const startNewConversation = () => {
+    const turn = activeTurnRef.current
+    activeTurnRef.current = null
+    turn?.controller.abort()
+    const identity = { conversationId: newChatId() }
+    identityRef.current = identity
+    rememberConversation(identity)
+    setConversationId(identity.conversationId)
+    updateMessages(() => [greeting()])
+    setInput('')
+    setErrorMessage(null)
+    setHistoryStatus('loading')
+    setReplayGate(false)
+    setIsLoading(false)
+  }
+
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (!input.trim() || isLoading) return
+    if (!input.trim() || activeTurnRef.current || replayPendingRef.current)
+      return
+
+    const identity = identityRef.current
+    const turn: ChatTurn = {
+      conversationId: identity.conversationId,
+      controller: new AbortController(),
+    }
+    activeTurnRef.current = turn
+    const isCurrent = () => activeTurnRef.current === turn
 
     const userMessage: Message = {
-      id: Date.now().toString(),
+      id: newChatId(),
       role: 'user',
       content: input,
       timestamp: new Date(),
+      conversationId: turn.conversationId,
+      kind: 'foreground',
     }
 
-    setMessages(prev => [...prev, userMessage])
+    updateMessages(prev => [...prev, userMessage])
     setInput('')
     setIsLoading(true)
 
     let inflightAssistantId: string | null = null
     try {
-      const conversationHistory: ChatHistoryMessage[] = [
-        ...messages,
-        userMessage,
-      ]
+      const conversationHistory: ChatHistoryMessage[] = messagesRef.current
         .filter(
           (msg): msg is Message =>
-            msg.role === 'user' || msg.role === 'assistant'
+            (msg.role === 'user' || msg.role === 'assistant') &&
+            msg.kind !== 'notice'
         )
         .map(msg => ({
           role: msg.role,
@@ -96,6 +246,7 @@ function ChatPanel() {
 
       const { systemPrompt, ...llmOverrides } = hermesConfig.llm
       const personaEntries = await loadPersonaContext(PERSONA_CONTEXT_LIMIT)
+      if (!isCurrent()) return
       const personaMetadata = buildPersonaMetadata(personaEntries)
       const personaContextBlock =
         typeof personaMetadata['persona_context_block'] === 'string'
@@ -104,7 +255,7 @@ function ChatPanel() {
 
       const metadata = {
         ...buildChatMetadata({
-          sessionId: sessionIdRef.current,
+          sessionId: turn.conversationId,
           conversationLength: conversationHistory.length,
           llmOverrides,
         }),
@@ -124,9 +275,10 @@ function ChatPanel() {
         ...conversationHistory,
       ]
 
-      const assistantId = `${Date.now()}-assistant`
+      const assistantId = newChatId()
       const updateAssistantMessage = (content: string) => {
-        setMessages(prev =>
+        if (!isCurrent()) return
+        updateMessages(prev =>
           prev.map(message =>
             message.id === assistantId ? { ...message, content } : message
           )
@@ -138,11 +290,10 @@ function ChatPanel() {
         role: 'assistant',
         content: '',
         timestamp: new Date(),
+        conversationId: turn.conversationId,
+        kind: 'foreground',
       }
-      setMessages(prev => [...prev, placeholder])
-
-      const controller = new AbortController()
-      abortControllerRef.current = controller
+      updateMessages(prev => [...prev, placeholder])
       const response = await fetch(`${apolloApiBase}/api/chat/stream`, {
         method: 'POST',
         headers: {
@@ -156,9 +307,10 @@ function ChatPanel() {
           temperature: llmOverrides.temperature,
           max_tokens: llmOverrides.maxTokens,
         }),
-        signal: controller.signal,
+        signal: turn.controller.signal,
       })
 
+      if (!isCurrent()) return
       if (!response.ok || !response.body) {
         throw new Error('Failed to open chat stream via Apollo API.')
       }
@@ -167,14 +319,23 @@ function ChatPanel() {
         requestId: string | null | undefined,
         conversationId: string | null | undefined
       ) => {
-        if (!requestId) return
-        setMessages(previous =>
+        if (!requestId || !isCurrent()) return
+        if (
+          (conversationId && conversationId !== turn.conversationId) ||
+          (turn.requestId && turn.requestId !== requestId)
+        ) {
+          throw new Error(
+            'Hermes response does not match the active conversation.'
+          )
+        }
+        turn.requestId = requestId
+        updateMessages(previous =>
           previous.map(message =>
             message.id === userMessage.id || message.id === assistantId
               ? {
                   ...message,
                   requestId,
-                  conversationId: conversationId || sessionIdRef.current,
+                  conversationId: turn.conversationId,
                 }
               : message
           )
@@ -192,6 +353,7 @@ function ChatPanel() {
 
       while (true) {
         const { done, value } = await reader.read()
+        if (!isCurrent()) return
         if (done) {
           break
         }
@@ -226,46 +388,62 @@ function ChatPanel() {
         }
       }
 
-      abortControllerRef.current = null
       if (!streamCompleted) {
         throw new Error('Chat stream ended unexpectedly.')
       }
       setErrorMessage(null)
     } catch (error) {
-      abortControllerRef.current = null
+      if (!isCurrent()) return
       if (inflightAssistantId) {
-        setMessages(prev =>
+        updateMessages(prev =>
           prev.filter(message => message.id !== inflightAssistantId)
         )
       }
       const fallbackMessage: Message = {
-        id: (Date.now() + 1).toString(),
+        id: newChatId(),
         role: 'assistant',
         content:
           error instanceof Error
             ? `I wasn't able to reach Hermes: ${error.message}`
             : 'I was unable to reach Hermes due to an unknown error.',
         timestamp: new Date(),
+        kind: 'notice',
       }
-      setMessages(prev => [...prev, fallbackMessage])
+      updateMessages(prev => [...prev, fallbackMessage])
       setErrorMessage(
         error instanceof Error ? error.message : 'Unknown Hermes error'
       )
     } finally {
-      setIsLoading(false)
+      if (isCurrent()) {
+        activeTurnRef.current = null
+        const lifeId = identityRef.current.lifeId
+        if (lifeId)
+          updateMessages(current => orderRetainedMessages(current, lifeId))
+        setIsLoading(false)
+      }
     }
   }
 
   return (
     <div className="chat-panel">
       <div className="chat-investigation-link">
+        {historyStatus !== 'available' && (
+          <span className="chat-history-status" role="status">
+            {historyStatus === 'loading'
+              ? 'Loading conversation history…'
+              : 'Conversation history unavailable'}
+          </span>
+        )}
         <a
-          href={`/investigate?${new URLSearchParams({ conversation_id: sessionIdRef.current })}`}
+          href={`/investigate?${new URLSearchParams({ conversation_id: conversationId })}`}
           target="_blank"
           rel="noreferrer"
         >
           Investigate conversation ↗
         </a>
+        <button type="button" onClick={startNewConversation}>
+          New conversation
+        </button>
       </div>
       <div className="chat-messages">
         {errorMessage && (
@@ -325,7 +503,7 @@ function ChatPanel() {
         <button
           type="submit"
           className="chat-submit"
-          disabled={isLoading || !input.trim()}
+          disabled={isLoading || replayPending || !input.trim()}
         >
           Send
         </button>

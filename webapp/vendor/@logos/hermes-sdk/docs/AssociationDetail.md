@@ -25,6 +25,11 @@ Name | Type
 `qualificationRule` | string
 `evidenceTruncated` | boolean
 `durationMs` | number
+`candidates` | [Array&lt;AssociationCandidate&gt;](AssociationCandidate.md)
+`candidatesTruncated` | boolean
+`candidatesOmittedCount` | number
+`recallMinimum` | number
+`scoreAvailability` | string
 
 ## Example
 
@@ -52,6 +57,11 @@ const example = {
   "qualificationRule": null,
   "evidenceTruncated": null,
   "durationMs": null,
+  "candidates": null,
+  "candidatesTruncated": null,
+  "candidatesOmittedCount": null,
+  "recallMinimum": null,
+  "scoreAvailability": null,
 } satisfies AssociationDetail
 
 console.log(example)

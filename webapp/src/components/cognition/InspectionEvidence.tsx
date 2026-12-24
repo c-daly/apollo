@@ -343,6 +343,8 @@ export function InspectionEvidence({
               ['Qualification rule', detail.qualificationRule],
               ['Before sequence', detail.beforeSequence],
               ['Duration (ms)', detail.durationMs],
+              ['Recall minimum', detail.recallMinimum],
+              ['Candidate score availability', detail.scoreAvailability],
             ]}
           />
           <div className="ci-stage-counts">
@@ -378,10 +380,85 @@ export function InspectionEvidence({
             bindings={detail.associated ? [detail.associated] : []}
             onEvent={onEvent}
           />
-          <p className="ci-muted">
-            Individual rejected candidate identities and scores are unavailable
-            in the current association detail contract.
-          </p>
+          <h5>
+            Returned candidates {detail.candidatesTruncated && '(truncated)'}
+          </h5>
+          {detail.candidatesTruncated &&
+            detail.candidatesOmittedCount != null && (
+              <p className="ci-muted">
+                {detail.candidatesOmittedCount} observed candidates omitted by
+                the capture bound.
+              </p>
+            )}
+          {detail.candidates == null ? (
+            <p className="ci-muted">
+              Individual candidate evidence was not recorded or is unavailable.
+            </p>
+          ) : detail.candidates.length === 0 ? (
+            <p className="ci-muted">No returned candidates were recorded.</p>
+          ) : (
+            <ul className="ci-candidates">
+              {detail.candidates.map((candidate, index) => (
+                <li key={`${candidate.eventId}:${candidate.sequence}:${index}`}>
+                  <div className="ci-candidate-heading">
+                    <strong>{candidate.disposition.replace(/_/g, ' ')}</strong>
+                    <span className="ci-tag">
+                      Sequence {candidate.sequence}
+                    </span>
+                  </div>
+                  <EventLink
+                    id={candidate.eventId}
+                    lifeId={c.lifeId ?? undefined}
+                    owner={record.producer === 'sophia' ? 'sophia' : undefined}
+                    onEvent={onEvent}
+                  />
+                  {candidate.reason && <p>{candidate.reason}</p>}
+                  <Fields
+                    values={[
+                      ['Conversation', candidate.conversationId],
+                      ['Request', candidate.requestId],
+                      ['Source', candidate.source],
+                      ['Role', candidate.role],
+                      ['Score', candidate.score],
+                      ['Whole digest', candidate.wholeDigest],
+                      [
+                        'Material member digest',
+                        candidate.materialMembersDigest,
+                      ],
+                      ['Cue member digest', candidate.cueMembersDigest],
+                    ]}
+                  />
+                  {candidate.proposalEventId && (
+                    <p>
+                      Proposal{' '}
+                      <EventLink
+                        id={candidate.proposalEventId}
+                        lifeId={c.lifeId ?? undefined}
+                        owner={
+                          record.producer === 'sophia' ? 'sophia' : undefined
+                        }
+                        onEvent={onEvent}
+                      />
+                    </p>
+                  )}
+                  {candidate.extras?.length ? (
+                    <Bindings
+                      title="Observed extra bindings"
+                      bindings={candidate.extras}
+                      onEvent={onEvent}
+                    />
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          {detail.scoreAvailability &&
+            detail.scoreAvailability !== 'available' && (
+              <p className="ci-muted">
+                Individual recall scores were {detail.scoreAvailability}. No
+                score has been inferred from candidate selection.
+              </p>
+            )}
           <h5>
             Eligible support evidence{' '}
             {detail.evidenceTruncated && '(truncated)'}

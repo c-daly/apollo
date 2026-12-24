@@ -19,6 +19,7 @@ import {
   CognitiveInspectionApi as SophiaApi,
   Configuration as SophiaConfig,
   type InspectionRecord,
+  type InspectionScopeSummary,
 } from '@logos/sophia-sdk'
 import {
   CognitiveInspectionApi as HermesApi,
@@ -29,6 +30,9 @@ import {
   importRecordedInvestigation,
   MAX_RECORDED_BYTES,
   orderedRecords,
+  type BrowseKind,
+  type BrowsePage,
+  type InspectionScope,
 } from '../lib/cognitive-inspection'
 import {
   combineRecorded,
@@ -76,6 +80,19 @@ const association: InspectionRecord = {
 function ownerClient() {
   return {
     scopes: vi.fn(async () => ({ scopes: [], availability: 'available' })),
+    browse: vi.fn<
+      (
+        kind: BrowseKind,
+        scope: InspectionScope,
+        cursor?: string,
+        legacy?: boolean
+      ) => Promise<BrowsePage>
+    >(async () => ({ items: [], availability: 'available' })),
+    interactions: vi.fn(async () => ({
+      records: [],
+      availability: 'available',
+    })),
+    vector: vi.fn(),
     timeline: vi.fn(async (owner: string) => {
       if (owner === 'hermes') throw new Error('Hermes not reachable')
       return { records: [receipt], availability: 'available', highWatermark: 2 }
@@ -94,6 +111,28 @@ function ownerClient() {
       content: 'retained prompt',
     })),
   }
+}
+
+const wholeSummary: InspectionScopeSummary = {
+  throughSequence: 100,
+  occurrenceCount: 100,
+  completedCount: 99,
+  indexedCount: 94,
+  firstSequence: 1,
+  lastSequence: 100,
+  firstOccurredAt: new Date('2026-01-01T12:00:00Z'),
+  lastOccurredAt: new Date('2026-01-01T15:00:00Z'),
+  conversationCount: 4,
+  requestCount: 20,
+  roleCounts: { observation: 40, association_query: 3 },
+  experienceKindCounts: { proposal: 40 },
+  sourceCounts: { hermes: 40 },
+  associationQueryCount: 3,
+  associationStatusCounts: { accepted: 1, ambiguous: 1 },
+  graphAnnotationCount: 5,
+  graphResultCount: 2,
+  graphStoredNodeCount: 6,
+  graphStoredEdgeCount: 3,
 }
 
 function LocationDisplay() {
@@ -186,6 +225,216 @@ function file(name: string, value: unknown) {
 }
 
 describe('cognitive investigation', () => {
+  it('browses paginated life and conversation summaries, then drills into one turn and its event', async () => {
+    const client = ownerClient()
+    client.browse.mockImplementation(async (kind, scope, cursor) => {
+      if (kind === 'life')
+        return {
+          items: [
+            { kind, id: 'life-1', lifeId: 'life-1', summary: wholeSummary },
+          ],
+          availability: 'available',
+        }
+      if (kind === 'conversation') {
+        const item = {
+          kind,
+          id: 'conv-1',
+          lifeId: 'life-1',
+          summary: {
+            ...wholeSummary,
+            firstSequence: 4,
+            lastSequence: 30,
+            occurrenceCount: 20,
+            completedCount: 20,
+            indexedCount: 20,
+            conversationCount: 1,
+            requestCount: 2,
+          },
+        }
+        if (scope.conversationId)
+          return { items: [item], availability: 'available' }
+        if (cursor === 'next-conversation')
+          return {
+            items: [{ ...item, id: 'conv-2' }],
+            availability: 'available',
+          }
+        return {
+          items: [item],
+          nextCursor: 'next-conversation',
+          availability: 'partial',
+          reason: 'Legacy identities are unindexed',
+          highWatermark: 90,
+        }
+      }
+      return {
+        items: [
+          {
+            kind,
+            id: 'req-1',
+            lifeId: 'life-1',
+            conversationId: 'conv-1',
+            summary: {
+              ...wholeSummary,
+              occurrenceCount: 4,
+              completedCount: 4,
+              indexedCount: 4,
+              firstSequence: 4,
+              lastSequence: 7,
+              requestCount: 1,
+            },
+          },
+        ],
+        availability: 'available',
+      }
+    })
+    mount(client, '/investigate')
+    const browser = screen.getByRole('region', { name: 'Lifetime browser' })
+    fireEvent.click(
+      await within(browser).findByRole('button', { name: 'Browse life life-1' })
+    )
+    expect(await within(browser).findByText('Lifetime overview')).toBeTruthy()
+    expect(
+      await within(browser).findByText('2 with indexed outcome')
+    ).toBeTruthy()
+    expect(
+      await within(browser).findByText(/Legacy identities are unindexed/)
+    ).toBeTruthy()
+    expect(await within(browser).findByText('Requests')).toBeTruthy()
+    expect(
+      await within(browser).findByText(/use different journal snapshots/)
+    ).toBeTruthy()
+    expect(browser.querySelector('.ci-sequence-track')).toBeNull()
+    expect(client.timeline).not.toHaveBeenCalled()
+    fireEvent.click(
+      await within(browser).findByRole('button', {
+        name: 'Load next conversations',
+      })
+    )
+    expect(
+      await within(browser).findByRole('button', {
+        name: 'Browse conversation conv-2',
+      })
+    ).toBeTruthy()
+    expect(client.browse).toHaveBeenCalledWith(
+      'conversation',
+      { lifeId: 'life-1', conversationId: undefined },
+      'next-conversation',
+      undefined
+    )
+    fireEvent.click(
+      within(browser).getByRole('button', {
+        name: 'Browse conversation conv-1',
+      })
+    )
+    expect(
+      await within(browser).findByText('Conversation overview')
+    ).toBeTruthy()
+    fireEvent.click(
+      await within(browser).findByRole('button', { name: 'Inspect turn req-1' })
+    )
+    await within(browser).findByText('Selected turn · req-1')
+    const params = new URL(
+      screen.getByTestId('location').textContent!,
+      'https://example.test'
+    ).searchParams
+    expect(params.get('life_id')).toBe('life-1')
+    expect(params.get('conversation_id')).toBe('conv-1')
+    expect(params.get('request_id')).toBe('req-1')
+    fireEvent.click(
+      await screen.findByRole('button', { name: /association query committed/ })
+    )
+    await screen.findByText('Association decision')
+    fireEvent.click(within(browser).getByRole('button', { name: 'conv-1' }))
+    expect(
+      new URL(
+        screen.getByTestId('location').textContent!,
+        'https://example.test'
+      ).searchParams.has('request_id')
+    ).toBe(false)
+  })
+
+  it('browses exact captured life and turn groups without contacting live owners', async () => {
+    const client = ownerClient()
+    mount(client, '/investigate?source=recorded')
+    const other = {
+      ...wire,
+      correlation: {
+        ...wire.correlation,
+        run_id: 'run-2',
+        request_id: 'req-2',
+      },
+      outcome: 'other-run-record',
+    }
+    fireEvent.change(screen.getByLabelText(/Load baseline.json/), {
+      target: { files: [file('inspection.json', [wire, other])] },
+    })
+    const browser = await screen.findByRole('region', {
+      name: 'Captured lifetime browser',
+    })
+    expect(within(browser).getByText('Requests')).toBeTruthy()
+    expect(
+      within(browser).getByText(
+        /Sequence ranges are scoped to each captured run/
+      )
+    ).toBeTruthy()
+    expect(browser.querySelector('.ci-sequence-track')).toBeNull()
+    fireEvent.click(
+      within(browser).getByRole('button', {
+        name: 'Browse captured life life-1 (run-2)',
+      })
+    )
+    fireEvent.click(
+      within(browser).getByRole('button', {
+        name: 'Browse captured conversation conv-1',
+      })
+    )
+    fireEvent.click(
+      within(browser).getByRole('button', {
+        name: 'Inspect captured turn req-2',
+      })
+    )
+    expect(
+      screen.queryByRole('button', { name: /association query committed/ })
+    ).toBeNull()
+    expect(
+      screen.getByRole('button', { name: /association query other-run-record/ })
+    ).toBeTruthy()
+    const params = new URL(
+      screen.getByTestId('location').textContent!,
+      'https://example.test'
+    ).searchParams
+    expect(params.get('recorded_scope_run')).toBe('run-2')
+    expect(params.get('recorded_scope_request')).toBe('req-2')
+    expect(client.browse).not.toHaveBeenCalled()
+    expect(client.interactions).not.toHaveBeenCalled()
+    expect(client.timeline).not.toHaveBeenCalled()
+    expect(client.vector).not.toHaveBeenCalled()
+  })
+
+  it('falls back to the older scope API only when the browse endpoint is absent', async () => {
+    const fetchApi = vi.fn<typeof fetch>(async input =>
+      String(input).includes('/browse')
+        ? new Response('', { status: 404 })
+        : new Response(
+            JSON.stringify({
+              scopes: [{ kind: 'life', id: 'old-life' }],
+              availability: 'available',
+            })
+          )
+    )
+    const client = new CognitiveInspectionClient(
+      new SophiaApi(
+        new SophiaConfig({ basePath: 'http://sophia.invalid', fetchApi })
+      ),
+      new HermesApi(new HermesConfig())
+    )
+    const page = await client.browse('life', {})
+    expect(page.legacy).toBe(true)
+    expect(page.items?.[0]).toMatchObject({ id: 'old-life' })
+    expect(page.items?.[0].summary).toBeUndefined()
+    expect(fetchApi).toHaveBeenCalledTimes(2)
+  })
+
   it('uses owner-specific authenticated canonical SDK filters and decodes wire records', async () => {
     const fetchApi = vi.fn<typeof fetch>(
       async () =>
@@ -327,6 +576,60 @@ describe('cognitive investigation', () => {
         'https://example.test'
       ).searchParams.get('live_record')
     ).toBe('e1')
+  })
+
+  it('shows observed rejected candidate dispositions and opens a retained occurrence without guessing a score', async () => {
+    const client = ownerClient()
+    client.event.mockResolvedValue({
+      ...association,
+      detail: {
+        kind: 'association',
+        status: 'ambiguous',
+        recallMinimum: 0.99,
+        scoreAvailability: 'unavailable',
+        candidatesTruncated: true,
+        candidatesOmittedCount: 2,
+        candidates: [
+          {
+            eventId: 'excluded-occurrence',
+            sequence: 1,
+            wholeDigest: 'whole-digest',
+            conversationId: 'other-conversation',
+            source: 'sophia',
+            role: 'graph_bound_annotation',
+            disposition: 'cross_conversation',
+            reason: 'Conversation did not match',
+          },
+        ],
+      },
+    })
+    mount(client)
+    fireEvent.click(
+      await screen.findByRole('button', { name: /association query committed/ })
+    )
+    const panel = screen.getByRole('complementary', {
+      name: 'Selected event evidence',
+    })
+    expect(await within(panel).findByText('cross conversation')).toBeTruthy()
+    expect(within(panel).getByText('Conversation did not match')).toBeTruthy()
+    expect(
+      within(panel).getByText(
+        '2 observed candidates omitted by the capture bound.'
+      )
+    ).toBeTruthy()
+    expect(within(panel).getByText('Score').nextSibling?.textContent).toBe(
+      'Not recorded'
+    )
+    fireEvent.click(
+      within(panel).getByRole('button', { name: 'excluded-occurrence' })
+    )
+    await waitFor(() =>
+      expect(client.eventById).toHaveBeenCalledWith(
+        'sophia',
+        'excluded-occurrence',
+        'life-1'
+      )
+    )
   })
 
   it('loads recorded events and retained material without querying their live owners', async () => {

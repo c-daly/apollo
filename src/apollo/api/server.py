@@ -38,7 +38,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from apollo.client.hermes_client import HermesClient
 from apollo.config.settings import ApolloConfig
@@ -56,6 +56,7 @@ from apollo.data.models import (
 )
 from logos_hermes_sdk.models.llm_message import LLMMessage
 from logos_hermes_sdk.models.llm_request import LLMRequest
+from logos_events.language import ConversationMessagePage
 from apollo.sdk import trace_headers
 
 try:
@@ -482,13 +483,20 @@ origins = [
     "http://0.0.0.0:3010",
 ]
 
+# The ordinary launcher may choose a different local webapp port. Retain
+# the default origins while admitting that explicitly configured local UI.
+if webapp_port := os.getenv("WEBAPP_PORT"):
+    origins.extend(
+        f"http://{host}:{webapp_port}" for host in ("localhost", "127.0.0.1", "0.0.0.0")
+    )
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Request-ID"],
+    expose_headers=["X-Request-ID", "X-Conversation-ID"],
 )
 
 
@@ -748,6 +756,79 @@ async def get_graph_snapshot(
             raise HTTPException(
                 status_code=500, detail=f"Failed to fetch graph snapshot: {str(e)}"
             )
+
+
+@app.get(
+    "/api/chat/messages",
+    response_model=ConversationMessagePage,
+    operation_id="listConversationMessages",
+)
+async def list_conversation_messages(
+    conversation_id: str = Query(min_length=1, max_length=512, pattern=r"\S"),
+    life_id: Optional[str] = Query(None, min_length=1, max_length=512, pattern=r"\S"),
+    after_sequence: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=100),
+) -> ConversationMessagePage:
+    """Replay completed conversation utterances from their owning life in Sophia."""
+    config = ApolloConfig.load().sophia
+    token = config.api_key or os.getenv("SOPHIA_API_TOKEN")
+    if not token:
+        raise HTTPException(status_code=503, detail="Sophia API token not configured")
+    params: dict[str, str | int] = {
+        "conversation_id": conversation_id,
+        "after_sequence": after_sequence,
+        "limit": limit,
+    }
+    if life_id is not None:
+        params["life_id"] = life_id
+    try:
+        response = await app.state.http_client.get(
+            f"http://{config.host}:{config.port}/conversations/messages",
+            params=params,
+            headers=trace_headers({"Authorization": f"Bearer {token}"}),
+            timeout=config.timeout,
+        )
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        if status in (404, 409, 422):
+            # A generic 404 also covers an older Sophia without this endpoint.
+            if status == 404:
+                try:
+                    missing_endpoint = exc.response.json() == {"detail": "Not Found"}
+                except ValueError:
+                    missing_endpoint = True
+                if missing_endpoint:
+                    raise HTTPException(
+                        status_code=503, detail="Sophia conversation feed unavailable"
+                    ) from exc
+            raise HTTPException(
+                status_code=status, detail="Sophia conversation scope unavailable"
+            ) from exc
+        raise HTTPException(
+            status_code=503, detail="Sophia conversation feed unavailable"
+        ) from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(
+            status_code=503, detail="Sophia conversation feed unavailable"
+        ) from exc
+
+    try:
+        page = ConversationMessagePage.model_validate_json(response.content)
+        if (
+            page.conversation_id != conversation_id
+            or (life_id is not None and page.life_id != life_id)
+            or page.next_sequence < after_sequence
+            or (page.has_more and page.next_sequence == after_sequence)
+            or len(page.messages) > limit
+            or any(message.sequence <= after_sequence for message in page.messages)
+        ):
+            raise ValueError("Conversation page does not match the requested scope")
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(
+            status_code=502, detail="Invalid conversation feed from Sophia"
+        ) from exc
+    return page
 
 
 @app.post("/api/chat/stream")

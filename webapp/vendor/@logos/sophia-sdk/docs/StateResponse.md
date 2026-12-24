@@ -6,9 +6,9 @@
 
 Name | Type
 ------------ | -------------
-`states` | [Array&lt;CWMState&gt;](CWMState.md)
-`cursor` | string
-`nextPollAfterMs` | number
+`state` | { [key: string]: any; }
+`stateId` | string
+`timestamp` | Date
 
 ## Example
 
@@ -17,9 +17,9 @@ import type { StateResponse } from '@logos/sophia-sdk'
 
 // TODO: Update the object below with actual values
 const example = {
-  "states": null,
-  "cursor": null,
-  "nextPollAfterMs": null,
+  "state": null,
+  "stateId": null,
+  "timestamp": null,
 } satisfies StateResponse
 
 console.log(example)

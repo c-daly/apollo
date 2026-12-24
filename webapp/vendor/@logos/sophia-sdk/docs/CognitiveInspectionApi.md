@@ -4,11 +4,104 @@ All URIs are relative to *http://localhost:8000*
 
 | Method | HTTP request | Description |
 |------------- | ------------- | -------------|
+| [**browseCognitiveScopes**](CognitiveInspectionApi.md#browsecognitivescopes) | **GET** /diagnostics/cognition/browse | Browse retained lives, conversations and requests |
 | [**getCognitiveEvent**](CognitiveInspectionApi.md#getcognitiveevent) | **GET** /diagnostics/cognition/events/{record_id} | Read an observed cognitive stage |
+| [**listCognitiveInteractions**](CognitiveInspectionApi.md#listcognitiveinteractions) | **GET** /diagnostics/cognition/interactions | Browse recorded HCG and associative interactions |
 | [**listCognitiveScopes**](CognitiveInspectionApi.md#listcognitivescopes) | **GET** /diagnostics/cognition/scopes | List observed inspection scopes |
 | [**listCognitiveTimeline**](CognitiveInspectionApi.md#listcognitivetimeline) | **GET** /diagnostics/cognition/timeline | Read the cognitive investigation timeline |
 | [**readCognitiveEventMaterial**](CognitiveInspectionApi.md#readcognitiveeventmaterial) | **GET** /diagnostics/cognition/events/{record_id}/readback | Read back identified retained material |
+| [**readCognitiveEventVector**](CognitiveInspectionApi.md#readcognitiveeventvector) | **GET** /diagnostics/cognition/events/{record_id}/vectors | Read one actual retained vector |
 
+
+
+## browseCognitiveScopes
+
+> InspectionBrowsePage browseCognitiveScopes(kind, lifeId, conversationId, requestId, cursor, limit)
+
+Browse retained lives, conversations and requests
+
+Bounded chronological scope summaries from actual owned journal metadata.
+
+### Example
+
+```ts
+import {
+  Configuration,
+  CognitiveInspectionApi,
+} from '@logos/sophia-sdk';
+import type { BrowseCognitiveScopesRequest } from '@logos/sophia-sdk';
+
+async function example() {
+  console.log("🚀 Testing @logos/sophia-sdk SDK...");
+  const config = new Configuration({ 
+    // Configure HTTP bearer authorization: bearerAuth
+    accessToken: "YOUR BEARER TOKEN",
+  });
+  const api = new CognitiveInspectionApi(config);
+
+  const body = {
+    // 'life' | 'conversation' | 'request' (optional)
+    kind: kind_example,
+    // string (optional)
+    lifeId: lifeId_example,
+    // string (optional)
+    conversationId: conversationId_example,
+    // string (optional)
+    requestId: requestId_example,
+    // string (optional)
+    cursor: cursor_example,
+    // number (optional)
+    limit: 56,
+  } satisfies BrowseCognitiveScopesRequest;
+
+  try {
+    const data = await api.browseCognitiveScopes(body);
+    console.log(data);
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+// Run the test
+example().catch(console.error);
+```
+
+### Parameters
+
+
+| Name | Type | Description  | Notes |
+|------------- | ------------- | ------------- | -------------|
+| **kind** | `life`, `conversation`, `request` |  | [Optional] [Defaults to `&#39;life&#39;`] [Enum: life, conversation, request] |
+| **lifeId** | `string` |  | [Optional] [Defaults to `undefined`] |
+| **conversationId** | `string` |  | [Optional] [Defaults to `undefined`] |
+| **requestId** | `string` |  | [Optional] [Defaults to `undefined`] |
+| **cursor** | `string` |  | [Optional] [Defaults to `undefined`] |
+| **limit** | `number` |  | [Optional] [Defaults to `50`] |
+
+### Return type
+
+[**InspectionBrowsePage**](InspectionBrowsePage.md)
+
+### Authorization
+
+[bearerAuth](../README.md#bearerAuth)
+
+### HTTP request headers
+
+- **Content-Type**: Not defined
+- **Accept**: `application/json`
+
+
+### HTTP response details
+| Status code | Description | Response headers |
+|-------------|-------------|------------------|
+| **200** | Bounded scope summaries and explicit coverage. |  -  |
+| **401** | Unauthorized |  -  |
+| **403** | Invalid authentication token |  -  |
+| **422** | Invalid filter or cursor |  -  |
+| **503** | Inspection state unavailable |  -  |
+
+[[Back to top]](#) [[Back to API list]](../README.md#api-endpoints) [[Back to Model list]](../README.md#models) [[Back to README]](../README.md)
 
 
 ## getCognitiveEvent
@@ -86,6 +179,93 @@ example().catch(console.error);
 | **404** | Record not found in the selected scope |  -  |
 | **422** | Invalid record identity or scope |  -  |
 | **503** | Inspection state or record validation unavailable |  -  |
+
+[[Back to top]](#) [[Back to API list]](../README.md#api-endpoints) [[Back to Model list]](../README.md#models) [[Back to README]](../README.md)
+
+
+## listCognitiveInteractions
+
+> InspectionPage listCognitiveInteractions(lifeId, conversationId, requestId, cursor, limit)
+
+Browse recorded HCG and associative interactions
+
+Read actual graph annotations, bindings and association outcomes from the retained journal.
+
+### Example
+
+```ts
+import {
+  Configuration,
+  CognitiveInspectionApi,
+} from '@logos/sophia-sdk';
+import type { ListCognitiveInteractionsRequest } from '@logos/sophia-sdk';
+
+async function example() {
+  console.log("🚀 Testing @logos/sophia-sdk SDK...");
+  const config = new Configuration({ 
+    // Configure HTTP bearer authorization: bearerAuth
+    accessToken: "YOUR BEARER TOKEN",
+  });
+  const api = new CognitiveInspectionApi(config);
+
+  const body = {
+    // string (optional)
+    lifeId: lifeId_example,
+    // string (optional)
+    conversationId: conversationId_example,
+    // string (optional)
+    requestId: requestId_example,
+    // string (optional)
+    cursor: cursor_example,
+    // number (optional)
+    limit: 56,
+  } satisfies ListCognitiveInteractionsRequest;
+
+  try {
+    const data = await api.listCognitiveInteractions(body);
+    console.log(data);
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+// Run the test
+example().catch(console.error);
+```
+
+### Parameters
+
+
+| Name | Type | Description  | Notes |
+|------------- | ------------- | ------------- | -------------|
+| **lifeId** | `string` |  | [Optional] [Defaults to `undefined`] |
+| **conversationId** | `string` |  | [Optional] [Defaults to `undefined`] |
+| **requestId** | `string` |  | [Optional] [Defaults to `undefined`] |
+| **cursor** | `string` |  | [Optional] [Defaults to `undefined`] |
+| **limit** | `number` |  | [Optional] [Defaults to `20`] |
+
+### Return type
+
+[**InspectionPage**](InspectionPage.md)
+
+### Authorization
+
+[bearerAuth](../README.md#bearerAuth)
+
+### HTTP request headers
+
+- **Content-Type**: Not defined
+- **Accept**: `application/json`
+
+
+### HTTP response details
+| Status code | Description | Response headers |
+|-------------|-------------|------------------|
+| **200** | Actual retained interaction records. |  -  |
+| **401** | Unauthorized |  -  |
+| **403** | Invalid authentication token |  -  |
+| **422** | Invalid filter or cursor |  -  |
+| **503** | Inspection state unavailable |  -  |
 
 [[Back to top]](#) [[Back to API list]](../README.md#api-endpoints) [[Back to Model list]](../README.md#models) [[Back to README]](../README.md)
 
@@ -342,6 +522,91 @@ example().catch(console.error);
 | **404** | Record not found in the selected scope |  -  |
 | **422** | Invalid record identity or scope |  -  |
 | **503** | Inspection state or readback validation unavailable |  -  |
+
+[[Back to top]](#) [[Back to API list]](../README.md#api-endpoints) [[Back to Model list]](../README.md#models) [[Back to README]](../README.md)
+
+
+## readCognitiveEventVector
+
+> InspectionVectorReadback readCognitiveEventVector(recordId, lifeId, kind, index)
+
+Read one actual retained vector
+
+Verify the occurrence receipt and return a selected vector with its retained composition identities.
+
+### Example
+
+```ts
+import {
+  Configuration,
+  CognitiveInspectionApi,
+} from '@logos/sophia-sdk';
+import type { ReadCognitiveEventVectorRequest } from '@logos/sophia-sdk';
+
+async function example() {
+  console.log("🚀 Testing @logos/sophia-sdk SDK...");
+  const config = new Configuration({ 
+    // Configure HTTP bearer authorization: bearerAuth
+    accessToken: "YOUR BEARER TOKEN",
+  });
+  const api = new CognitiveInspectionApi(config);
+
+  const body = {
+    // string
+    recordId: recordId_example,
+    // string (optional)
+    lifeId: lifeId_example,
+    // 'outer_whole' | 'material_whole' | 'material_member' | 'cue_member' | 'time' (optional)
+    kind: kind_example,
+    // number (optional)
+    index: 56,
+  } satisfies ReadCognitiveEventVectorRequest;
+
+  try {
+    const data = await api.readCognitiveEventVector(body);
+    console.log(data);
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+// Run the test
+example().catch(console.error);
+```
+
+### Parameters
+
+
+| Name | Type | Description  | Notes |
+|------------- | ------------- | ------------- | -------------|
+| **recordId** | `string` |  | [Defaults to `undefined`] |
+| **lifeId** | `string` |  | [Optional] [Defaults to `undefined`] |
+| **kind** | `outer_whole`, `material_whole`, `material_member`, `cue_member`, `time` |  | [Optional] [Defaults to `&#39;outer_whole&#39;`] [Enum: outer_whole, material_whole, material_member, cue_member, time] |
+| **index** | `number` |  | [Optional] [Defaults to `0`] |
+
+### Return type
+
+[**InspectionVectorReadback**](InspectionVectorReadback.md)
+
+### Authorization
+
+[bearerAuth](../README.md#bearerAuth)
+
+### HTTP request headers
+
+- **Content-Type**: Not defined
+- **Accept**: `application/json`
+
+
+### HTTP response details
+| Status code | Description | Response headers |
+|-------------|-------------|------------------|
+| **200** | Verified vector or explicit unavailability. |  -  |
+| **401** | Unauthorized |  -  |
+| **403** | Invalid authentication token |  -  |
+| **404** | Unknown observation |  -  |
+| **422** | Invalid vector selection |  -  |
+| **503** | Inspection state unavailable |  -  |
 
 [[Back to top]](#) [[Back to API list]](../README.md#api-endpoints) [[Back to Model list]](../README.md#models) [[Back to README]](../README.md)
 

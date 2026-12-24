@@ -45,6 +45,11 @@ Name | Type
 `qualificationRule` | string
 `evidenceTruncated` | boolean
 `durationMs` | number
+`candidates` | [Array&lt;EvidenceReference&gt;](EvidenceReference.md)
+`candidatesTruncated` | boolean
+`candidatesOmittedCount` | number
+`recallMinimum` | number
+`scoreAvailability` | string
 `disposition` | string
 `generation` | string
 `hcgReferences` | [Array&lt;EvidenceReference&gt;](EvidenceReference.md)
@@ -62,7 +67,6 @@ Name | Type
 `replayedCount` | number
 `recovered` | boolean
 `goal` | [EvidenceReference](EvidenceReference.md)
-`candidates` | [Array&lt;EvidenceReference&gt;](EvidenceReference.md)
 `intent` | [EvidenceReference](EvidenceReference.md)
 `observation` | [EvidenceReference](EvidenceReference.md)
 `measuredEffect` | number
@@ -114,6 +118,11 @@ const example = {
   "qualificationRule": null,
   "evidenceTruncated": null,
   "durationMs": null,
+  "candidates": null,
+  "candidatesTruncated": null,
+  "candidatesOmittedCount": null,
+  "recallMinimum": null,
+  "scoreAvailability": null,
   "disposition": null,
   "generation": null,
   "hcgReferences": null,
@@ -131,7 +140,6 @@ const example = {
   "replayedCount": null,
   "recovered": null,
   "goal": null,
-  "candidates": null,
   "intent": null,
   "observation": null,
   "measuredEffect": null,

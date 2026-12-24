@@ -45,24 +45,16 @@ class SophiaClient:
         if not command:
             return SophiaResponse(success=False, error="Command cannot be empty")
 
-        goal = PlanRequestGoal(description=command, target_state="user_command")
+        goal = PlanRequestGoal(description=command, target_state="")
         request = PlanRequest(goal=goal, metadata={"source": "apollo-cli"})
         return self._submit_plan(request, context="sending command")
 
-    def get_state(
-        self,
-        limit: int = 10,
-        cursor: Optional[str] = None,
-        model_type: Optional[str] = None,
-    ) -> SophiaResponse:
-        """Get current agent state from Sophia."""
+    def get_state(self) -> SophiaResponse:
+        """Get Sophia's current world state snapshot."""
         success, data, error = execute_sophia_call(
             self._sdk,
             "retrieving state",
             lambda: self._sdk.world_model.get_state(
-                cursor=cursor,
-                limit=limit,
-                model_type=model_type,
                 _request_timeout=self.timeout,
                 _headers=trace_headers(),
             ),
@@ -70,9 +62,17 @@ class SophiaClient:
         return SophiaResponse(success=success, data=data, error=error)
 
     def get_plans(self, limit: int = 10) -> SophiaResponse:
-        """Fetch recent planning/state history (via CWM state)."""
-        # The current API returns recent CWM states; we expose the same helper.
-        return self.get_state(limit=limit)
+        """Fetch persisted CWM history for the CLI plans view."""
+        success, data, error = execute_sophia_call(
+            self._sdk,
+            "retrieving CWM history",
+            lambda: self._sdk.world_model.list_persisted_cwm_states(
+                limit=limit,
+                _request_timeout=self.timeout,
+                _headers=trace_headers(),
+            ),
+        )
+        return SophiaResponse(success=success, data=data, error=error)
 
     def create_goal(
         self, goal: str, metadata: Optional[Dict[str, Any]] = None
@@ -86,7 +86,7 @@ class SophiaClient:
         metadata_copy = dict(metadata) if metadata else {}
         priority = metadata_copy.pop("priority", None)
 
-        goal_obj = PlanRequestGoal(description=goal, target_state="user_goal")
+        goal_obj = PlanRequestGoal(description=goal, target_state="")
         request = PlanRequest(
             goal=goal_obj,
             metadata=metadata_copy or None,
