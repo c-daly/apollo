@@ -20,9 +20,9 @@ uvicorn = {extras = ["standard"], version = "^0.32.0"}
 python-multipart = "^0.0.6"
 httpx = ">=0.27.0,<0.28.0"
 # Pinned to specific tag for stability
-logos-sophia-sdk = {git = "https://github.com/c-daly/logos.git", tag = "v0.7.6", subdirectory = "sdk/python/sophia"}
-logos-hermes-sdk = {git = "https://github.com/c-daly/logos.git", tag = "v0.7.6", subdirectory = "sdk/python/hermes"}
-logos-foundry = {git = "https://github.com/c-daly/logos.git", tag = "v0.7.6"}
+logos-sophia-sdk = {git = "https://github.com/c-daly/logos.git", tag = "v0.7.7", subdirectory = "sdk/python/sophia"}
+logos-hermes-sdk = {git = "https://github.com/c-daly/logos.git", tag = "v0.7.7", subdirectory = "sdk/python/hermes"}
+logos-foundry = {git = "https://github.com/c-daly/logos.git", tag = "v0.7.7"}
 # OpenTelemetry (optional, see [tool.poetry.extras])
 opentelemetry-api = {version = "^1.20.0", optional = true}
 opentelemetry-sdk = {version = "^1.20.0", optional = true}
@@ -80,6 +80,11 @@ ignore_errors = true
 [[tool.mypy.overrides]]
 module = ["logos_sophia_sdk", "logos_sophia_sdk.*", "logos_hermes_sdk", "logos_hermes_sdk.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["logos_events.language"]
+# Inspect the annotated conversation models even without a package-wide py.typed marker.
+follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
 module = ["logos_config", "logos_config.*", "logos_test_utils", "logos_test_utils.*"]
