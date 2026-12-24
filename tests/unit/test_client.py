@@ -107,6 +107,43 @@ def test_sophia_client_reads_current_state_wire(
     assert transport.call_args.kwargs["headers"]["Authorization"] == "Bearer test-key"
 
 
+@pytest.mark.parametrize(
+    ("args", "kwargs", "query"),
+    [
+        ((), {"limit": 5}, "limit=5"),
+        ((7, None, "CWM_G"), {}, "types=cwm_g&limit=7"),
+        ((), {"model_type": "CWM_E"}, "types=cwm_e&limit=10"),
+        ((), {"cursor": ""}, "limit=10"),
+    ],
+)
+def test_legacy_state_filters_use_persisted_history(
+    sophia_wire: tuple[SophiaClient, Mock], args: tuple, kwargs: dict, query: str
+) -> None:
+    client, transport = sophia_wire
+    transport.return_value = sophia_wire_response({"states": [], "total": 0})
+    result = client.get_state(*args, **kwargs)
+    assert result.success, result.error
+    assert result.data["states"] == []
+    assert transport.call_args.args == ("GET", f"http://test-host:9090/cwm?{query}")
+
+
+def test_legacy_cursor_returns_structured_error_without_replaying_first_page(
+    sophia_wire: tuple[SophiaClient, Mock],
+) -> None:
+    client, transport = sophia_wire
+    rejected = client.get_state(limit=5, cursor="an-opaque-token")
+    assert not rejected.success
+    assert rejected.error and "after_timestamp" in rejected.error
+    transport.assert_not_called()
+    transport.return_value = sophia_wire_response({"states": [], "total": 0})
+    result = client.get_state_history(after_timestamp="2026-12-24T00:00:00Z")
+    assert result.success, result.error
+    assert transport.call_args.args == (
+        "GET",
+        "http://test-host:9090/cwm?after_timestamp=2026-12-24T00%3A00%3A00Z&limit=10",
+    )
+
+
 def test_sophia_client_reads_persisted_cwm_history_wire(
     sophia_wire: tuple[SophiaClient, Mock],
 ) -> None:

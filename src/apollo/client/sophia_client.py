@@ -49,8 +49,22 @@ class SophiaClient:
         request = PlanRequest(goal=goal, metadata={"source": "apollo-cli"})
         return self._submit_plan(request, context="sending command")
 
-    def get_state(self) -> SophiaResponse:
-        """Get Sophia's current world state snapshot."""
+    def get_state(
+        self,
+        limit: int | None = None,
+        cursor: str | None = None,
+        model_type: str | None = None,
+    ) -> SophiaResponse:
+        """Read the current snapshot, or persisted history for legacy filter calls."""
+        if cursor:
+            return SophiaResponse(
+                success=False,
+                error="Sophia has no opaque CWM cursor. Use get_state_history(after_timestamp=...) with an ISO timestamp.",
+            )
+        if limit is not None or model_type is not None or cursor is not None:
+            return self.get_state_history(
+                limit=10 if limit is None else limit, model_type=model_type
+            )
         success, data, error = execute_sophia_call(
             self._sdk,
             "retrieving state",
@@ -63,11 +77,23 @@ class SophiaClient:
 
     def get_plans(self, limit: int = 10) -> SophiaResponse:
         """Fetch persisted CWM history for the CLI plans view."""
+        return self.get_state_history(limit=limit)
+
+    def get_state_history(
+        self,
+        limit: int = 10,
+        *,
+        model_type: str | None = None,
+        after_timestamp: str | None = None,
+    ) -> SophiaResponse:
+        """Read persisted CWM records through Sophia's /cwm endpoint."""
         success, data, error = execute_sophia_call(
             self._sdk,
             "retrieving CWM history",
             lambda: self._sdk.world_model.list_persisted_cwm_states(
                 limit=limit,
+                types=model_type.lower() if model_type is not None else None,
+                after_timestamp=after_timestamp,
                 _request_timeout=self.timeout,
                 _headers=trace_headers(),
             ),
