@@ -74,7 +74,7 @@ Override service endpoints:
 ```bash
 export NEO4J_URI=bolt://localhost:${NEO4J_BOLT_PORT:-27687}
 export NEO4J_USER=neo4j
-export NEO4J_PASSWORD=neo4jtest
+export NEO4J_PASSWORD=logosdev
 export SOPHIA_HOST=localhost
 export SOPHIA_PORT=${LOGOS_SOPHIA_API_PORT:-47000}
 export MILVUS_HOST=localhost
@@ -100,9 +100,10 @@ RUN_FULL_STACK=1 LOGOS_E2E_CLISTE=1 E2E_PYTHON=/path/to/installed/python \
 ```
 
 The browser test uses the existing webapp with the echo provider configured
-(`VITE_HERMES_LLM_PROVIDER=echo`). Echo tests compare actual provider output with
-the submitted history, the live completed context generation, streamed chunks,
-and persisted persona entries. They qualify delivery and conversation identity,
+(`VITE_HERMES_LLM_PROVIDER=echo`). Both echo checks compare the submitted
+history with the last completed context generation. The CLI records the real
+Hermes SDK call. The browser compares streamed chunks with the retained
+conversation by request ID. They qualify delivery and conversation identity,
 not semantic recall. The base stack may publish an empty generation. Set
 `LOGOS_E2E_ML=1` to require nonempty prior context from configured ML extraction;
 any observed nonempty context is checked even without that flag. Set

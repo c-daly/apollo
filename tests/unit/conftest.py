@@ -221,25 +221,32 @@ def test_client(
 ) -> Generator[TestClient, None, None]:
     """Create FastAPI TestClient with mocked dependencies.
 
-    Patches ApolloConfig.load() to return a config that skips Neo4j connection,
-    then injects mocks after the lifespan runs.
+    Configuration points at a test interface and the lifespan receives mocked clients.
     """
     from unittest.mock import MagicMock
     import apollo.api.server as server_module
 
-    # Mock config that disables Neo4j but allows http_client creation
+    from apollo.config.settings import SophiaConfig
+
+    # Media endpoints still use the configured Sophia URL.
     mock_config = MagicMock()
-    mock_config.hcg = None  # Prevents Neo4j connection in lifespan
+    mock_config.sophia = SophiaConfig(
+        host="localhost", port=47000, api_key="test-token"
+    )
     # Mock hermes config with required attributes for endpoints that use it
     mock_config.hermes = MagicMock()
     mock_config.hermes.host = "localhost"
     mock_config.hermes.port = 18000
 
-    with patch("apollo.api.server.ApolloConfig") as MockConfig:
+    with (
+        patch("apollo.api.server.ApolloConfig") as MockConfig,
+        patch("apollo.api.server.HCGClient", return_value=mock_hcg_client),
+        patch("apollo.api.server.PersonaDiaryStore", return_value=mock_persona_store),
+    ):
         MockConfig.load.return_value = mock_config
 
         with TestClient(app) as client:
-            # Inject mocks after lifespan (which skipped Neo4j due to config.hcg=None)
+            # Use the stub Hermes client in the request paths.
             server_module.hcg_client = mock_hcg_client
             server_module.persona_store = mock_persona_store
             server_module.hermes_client = mock_hermes_client

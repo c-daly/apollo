@@ -282,6 +282,7 @@ export function usePersonaEntries(
       return data.entries
     },
     staleTime: 5000,
+    refetchInterval: 5000,
   })
 }
 

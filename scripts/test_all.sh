@@ -32,11 +32,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APOLLO_ROOT="${APOLLO_ROOT:-$(dirname "$SCRIPT_DIR")}"
 
 # Port configuration (27xxx prefix for apollo per LOGOS ecosystem standard)
-NEO4J_HTTP_PORT="${NEO4J_HTTP_PORT:-27474}"
-NEO4J_BOLT_PORT="${NEO4J_BOLT_PORT:-27687}"
+NEO4J_HTTP_PORT="${APOLLO_TEST_NEO4J_HTTP_PORT:-${NEO4J_HTTP_PORT:-27474}}"
+NEO4J_BOLT_PORT="${APOLLO_TEST_NEO4J_BOLT_PORT:-${NEO4J_BOLT_PORT:-27687}}"
 SOPHIA_MOCK_PORT="${SOPHIA_MOCK_PORT:-28080}"
-MILVUS_PORT="${MILVUS_PORT:-27530}"
-MILVUS_METRICS_PORT="${MILVUS_METRICS_PORT:-27091}"
+MILVUS_PORT="${APOLLO_TEST_MILVUS_PORT:-${MILVUS_PORT:-27530}}"
+MILVUS_METRICS_PORT="${APOLLO_TEST_MILVUS_METRICS_PORT:-${MILVUS_METRICS_PORT:-27091}}"
 
 # Options
 RUN_UNIT=true
@@ -214,11 +214,15 @@ if [[ "$RUN_INTEGRATION" == "true" ]]; then
     log_header "Step 4: Run Integration Tests"
     
     export RUN_INTEGRATION_TESTS=1
-    export NEO4J_URI="bolt://localhost:${NEO4J_BOLT_PORT:-27687}"
+    export APOLLO_API_PORT="${APOLLO_TEST_API_PORT:-${APOLLO_API_PORT:-27000}}"
+    export NEO4J_HTTP_PORT NEO4J_BOLT_PORT
+    export MILVUS_HOST=localhost MILVUS_PORT MILVUS_METRICS_PORT
+    export NEO4J_URI="bolt://localhost:${APOLLO_TEST_NEO4J_BOLT_PORT:-${NEO4J_BOLT_PORT:-27687}}"
     export NEO4J_USER="neo4j"
-    export NEO4J_PASSWORD="neo4jtest"
+    export NEO4J_PASSWORD="${NEO4J_PASSWORD:-logosdev}"
     export SOPHIA_HOST="localhost"
     export SOPHIA_PORT="${SOPHIA_PORT:-47000}"
+    export SOPHIA_API_KEY="${SOPHIA_API_KEY:-test-token-for-sophia}"
     
     if poetry run pytest tests/integration/ "${PYTEST_ARGS[@]}"; then
         log_success "Integration tests passed"

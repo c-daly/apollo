@@ -226,11 +226,6 @@ def chat_clients(monkeypatch, mock_config, mock_hermes_client, mock_persona_clie
             "choices": [{"message": {"content": " \tReply\nwith  spaces 🐦 "}}],
         },
     )
-    mock_persona_client.list_entries.return_value = ServiceResponse(
-        success=True,
-        data=[{"id": "entry-1", "entry_type": "observation", "content": "Prior fact"}],
-    )
-    mock_persona_client.create_entry.return_value = ServiceResponse(success=True)
     telemetry_post = Mock()
     monkeypatch.setattr("apollo.cli.main.ApolloConfig.load", lambda: mock_config)
     monkeypatch.setattr("apollo.cli.main.SophiaClient", Mock())
@@ -242,8 +237,25 @@ def chat_clients(monkeypatch, mock_config, mock_hermes_client, mock_persona_clie
     return mock_hermes_client, mock_persona_client, telemetry_post
 
 
-def test_chat_reuses_explicit_conversation_identity(cli_runner, chat_clients):
+@pytest.mark.parametrize(
+    "context",
+    [
+        [{"id": "entry-1", "entry_type": "observation", "content": "Prior fact"}],
+        {
+            "entries": [
+                {
+                    "entry_id": "entry-1",
+                    "entry_type": "observation",
+                    "content": "Prior fact",
+                }
+            ]
+        },
+    ],
+    ids=["apollo", "sophia"],
+)
+def test_chat_reuses_explicit_conversation_identity(cli_runner, chat_clients, context):
     hermes, persona, telemetry_post = chat_clients
+    persona.list_entries.return_value = ServiceResponse(success=True, data=context)
     for prompt in ("First turn", "Follow-up"):
         result = cli_runner.invoke(
             cli,
@@ -267,9 +279,9 @@ def test_chat_reuses_explicit_conversation_identity(cli_runner, chat_clients):
         assert result.exit_code == 0, result.exception
 
     assert hermes.llm_generate.call_count == 2
-    for call, persona_call, telemetry_call, prompt in zip(
+    persona.create_entry.assert_not_called()
+    for call, telemetry_call, prompt in zip(
         hermes.llm_generate.call_args_list,
-        persona.create_entry.call_args_list,
         telemetry_post.call_args_list,
         ("First turn", "Follow-up"),
         strict=True,
@@ -288,10 +300,8 @@ def test_chat_reuses_explicit_conversation_identity(cli_runner, chat_clients):
         assert request.metadata["cli_version"] == "0.1.0"
         assert request.metadata["persona_context_used"] is True
         assert request.metadata["persona_entry_ids"] == ["entry-1"]
-        assert persona_call.kwargs["content"] == " \tReply\nwith  spaces 🐦 "
         assert telemetry_call.args[0].endswith("/api/diagnostics/llm")
         for key, value in request.metadata.items():
-            assert persona_call.kwargs["metadata"][key] == value
             assert telemetry_call.kwargs["json"]["metadata"][key] == value
 
 
@@ -309,6 +319,7 @@ def test_chat_default_invocations_are_isolated(cli_runner, chat_clients):
         assert item["persona_context_used"] is False
     assert metadata[0]["conversation_id"] != metadata[1]["conversation_id"]
     persona.list_entries.assert_not_called()
+    persona.create_entry.assert_not_called()
 
 
 @pytest.mark.parametrize("conversation_id", ["", " \t "])

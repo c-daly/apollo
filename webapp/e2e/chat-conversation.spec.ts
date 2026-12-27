@@ -118,6 +118,8 @@ async function sendTurn(page: Page, apolloUrl: string, prompt: string) {
     .map(line => JSON.parse(line.slice(5))) as {
     type: string
     content?: string
+    request_id?: string
+    conversation_id?: string
   }[]
   expect(events.filter(event => event.type === 'end')).toHaveLength(1)
   expect(
@@ -137,31 +139,38 @@ async function sendTurn(page: Page, apolloUrl: string, prompt: string) {
       .textContent()
   ).toBe(reply)
 
-  const personaResponse = await page.request.get(
-    `${apolloUrl}/api/persona/entries`,
-    { params: { limit: 100 } }
-  )
-  expect(personaResponse.ok()).toBe(true)
-  const records = (await personaResponse.json()) as {
-    summary: string
-    content: string
-    metadata: Record<string, unknown>
-  }[]
-  const matches = records.filter(
-    record =>
-      record.summary === prompt &&
-      record.metadata.conversation_id === metadata.conversation_id
-  )
-  expect(matches).toHaveLength(1)
-  expect(matches[0].content).toBe(reply)
-  expect(matches[0].metadata).toMatchObject({
-    session_id: metadata.session_id,
-    conversation_id: metadata.conversation_id,
-    surface: metadata.surface,
-    message_count: metadata.message_count,
-    persona_context_used: metadata.persona_context_used,
-    hermes_provider: 'echo',
-  })
+  expect(end.request_id).toBe(response.headers()['x-request-id'])
+  expect(end.request_id).toBeTruthy()
+  expect(end.conversation_id).toBe(metadata.conversation_id)
+  // The conversation owner retains the exact turn asynchronously.
+  await expect
+    .poll(
+      async () => {
+        const history = await page.request.get(
+          `${apolloUrl}/api/chat/messages`,
+          {
+            params: { conversation_id: metadata.conversation_id, limit: 100 },
+          }
+        )
+        if (history.status() === 503) return []
+        expect(history.ok()).toBe(true)
+        const { messages: recorded } = await history.json()
+        return recorded
+          .filter(
+            (event: { request_id: string; kind: string }) =>
+              event.request_id === end.request_id && event.kind === 'foreground'
+          )
+          .map((event: { role: string; text: string }) => [
+            event.role,
+            event.text,
+          ])
+      },
+      { timeout: contextTimeout * 1000 }
+    )
+    .toEqual([
+      ['user', prompt],
+      ['assistant', reply],
+    ])
   return { ...sent, reply }
 }
 
@@ -171,7 +180,7 @@ test.describe('Connected Apollo chat', () => {
     'Requires the correlated conversation stack (RUN_FULL_STACK=1 LOGOS_E2E_CLISTE=1)'
   )
 
-  test('preserves streamed turns, consumes the completed context and isolates a remounted chat', async ({
+  test('preserves streamed turns, consumes completed context, restores history and isolates a new chat', async ({
     page,
   }, testInfo) => {
     test.setTimeout((contextTimeout * 3 + 120) * 1000)
@@ -211,11 +220,8 @@ test.describe('Connected Apollo chat', () => {
     const warmRequired = process.env.LOGOS_E2E_ML === '1'
     const previous = await waitForContext(session, undefined, !warmRequired)
 
-    const followup = await sendTurn(
-      page,
-      apolloUrl,
-      `What was mentioned about Maya? Reference ${id}.`
-    )
+    const followupPrompt = `What was mentioned about Maya? Reference ${id}.`
+    const followup = await sendTurn(page, apolloUrl, followupPrompt)
     expect(followup.metadata.conversation_id).toBe(session)
     const firstHistory = first.messages.filter(
       message => message.role !== 'system'
@@ -252,6 +258,19 @@ test.describe('Connected Apollo chat', () => {
     expect(newer.generation > previous.generation).toBe(true)
 
     await page.reload()
+    const turns = page.locator('.message.user .message-content')
+    await expect(turns).toHaveText([seedPrompt, followupPrompt], {
+      timeout: contextTimeout * 1000,
+    })
+    const conversation = page.getByRole('link', {
+      name: 'Investigate conversation',
+    })
+    await expect(conversation).toHaveAttribute(
+      'href',
+      `/investigate?conversation_id=${session}`
+    )
+    await page.getByRole('button', { name: 'New conversation' }).click()
+    await expect(turns).toHaveCount(0)
     const independent = await sendTurn(
       page,
       apolloUrl,

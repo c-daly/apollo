@@ -14,6 +14,7 @@ import pytest
 from click.testing import CliRunner
 
 from apollo.cli.main import cli
+from apollo.client.hermes_client import HermesClient
 from apollo.config.settings import ApolloConfig
 from apollo.sdk import _normalize_base_url
 from tests.e2e.conversation_context import (
@@ -238,7 +239,7 @@ class TestCLIEmbed:
 )
 @pytest.mark.requires_sophia
 def test_chat_continuity_and_isolated_default_conversations(
-    cli_runner, unique_id, http_client, record_property
+    cli_runner, unique_id, http_client, record_property, monkeypatch
 ):
     """Observe actual echo-provider context through ordinary CLI invocations."""
     apollo_url = os.environ["APOLLO_API_URL"].rstrip("/")
@@ -267,6 +268,17 @@ def test_chat_continuity_and_isolated_default_conversations(
     explicit_id = f"cli-{unique_id}"
     model = os.getenv("LOGOS_E2E_CHAT_MODEL")
 
+    # Record both sides of the live SDK call. Sophia owns diary writes.
+    generations = []
+    generate = HermesClient.llm_generate
+
+    def observe_generation(client, request, *args, **kwargs):
+        response = generate(client, request, *args, **kwargs)
+        generations.append((request, response))
+        return response
+
+    monkeypatch.setattr(HermesClient, "llm_generate", observe_generation)
+
     def invoke(prompt, conversation_id=None):
         args = [
             "chat",
@@ -284,26 +296,21 @@ def test_chat_continuity_and_isolated_default_conversations(
         result = cli_runner.invoke(cli, args)
         assert result.exit_code == 0, result.output
         assert "Hermes Response" in result.output, result.output
-        assert "Failed to log persona entry" not in result.output, result.output
-        response = http_client.get(
-            f"{apollo_url}/api/persona/entries", params={"limit": 100}
-        )
-        response.raise_for_status()
-        matching = [
-            entry
-            for entry in response.json()
-            if entry["metadata"].get("prompt") == prompt
-            and entry["metadata"].get("surface") == "apollo-cli.chat"
-        ]
-        assert len(matching) == 1, f"Expected one backend persona record for {prompt!r}"
-        entry = matching[0]
-        metadata = entry["metadata"]
-        assert metadata["conversation_id"] == metadata["session_id"]
-        assert metadata["hermes_provider"] == "echo"
-        assert metadata["persona_context_used"] is False
+        assert len(generations) == 1
+        request, response = generations.pop()
+        assert request.messages[-1].content == prompt
+        assert response.success, response.error
+        assert response.data["provider"] == "echo"
         if model:
-            assert metadata["hermes_model"] == model
-        return entry
+            assert response.data["model"] == model
+        metadata = request.metadata
+        assert metadata["conversation_id"] == metadata["session_id"]
+        assert metadata["surface"] == "apollo-cli.chat"
+        assert metadata["persona_context_used"] is False
+        return {
+            "metadata": metadata,
+            "content": response.data["choices"][0]["message"]["content"],
+        }
 
     def cold_reply(prompt):
         return f"[echo] system: {system}\nuser: {prompt}"

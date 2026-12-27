@@ -73,17 +73,15 @@ docker pull ghcr.io/c-daly/apollo:latest
 docker run -d \
   -p 27000:27000 \
   -e APOLLO_PORT=27000 \
-  -e NEO4J_URI=bolt://neo4j:7687 \
-  -e NEO4J_USER=neo4j \
-  -e NEO4J_PASSWORD=your_password \
   -e SOPHIA_HOST=sophia \
   -e SOPHIA_PORT=8000 \
+  -e SOPHIA_API_TOKEN=your_sophia_token \
   -e HERMES_HOST=hermes \
   -e HERMES_PORT=8080 \
   ghcr.io/c-daly/apollo:latest
 ```
 
-The container includes all Python dependencies and the Apollo API service. For development and testing, Apollo uses the `logos-foundry` base image which includes all LOGOS shared packages. For host-based access, the LOGOS port offsets apply (Apollo API 27000, Sophia 47000, Hermes 17000, Neo4j Bolt 27687, Milvus gRPC 27530).
+The container includes all Python dependencies and the Apollo API service. For development and testing, Apollo uses the `logos-foundry` base image which includes all LOGOS shared packages. Apollo starts independently of Sophia and Hermes. Their capabilities become available when their configured interfaces are reachable. Apollo communicates with Sophia for graph and persona data. For host-based access, the application ports are Apollo 27000, Sophia 47000 and Hermes 17000.
 
 ## Quick Start
 
@@ -181,7 +179,7 @@ apollo-cli chat "Draft a plan for tidying the lab" --provider openai --model gpt
 
 Both the CLI `chat` command and the Apollo web chat automatically pull the most recent persona-diary entries (default: 5) and prepend them to the Hermes system prompt so responses stay grounded in Sophia's latest beliefs/decisions. Use `--persona-limit` or `--no-persona` to tune that behaviour in the CLI.
 
-The web chat uses a conversation ID for the lifetime of the mounted chat panel. Each CLI invocation starts a new conversation unless `--conversation-id` is supplied. Reuse the same explicit ID to continue a CLI conversation. IDs may be chosen by the caller, with surrounding whitespace removed and empty IDs rejected.
+The web chat restores its conversation on reload. Select **New conversation** to start with a separate identity and empty message history. Each CLI invocation starts a new conversation unless `--conversation-id` is supplied. Reuse the same explicit ID to continue a CLI conversation. IDs may be chosen by the caller, with surrounding whitespace removed and empty IDs rejected.
 
 ### Hermes LLM Gateway
 
@@ -310,7 +308,6 @@ Apollo supports configuration through environment variables (recommended) or YAM
    HERMES_PORT=17000
    APOLLO_HOST=0.0.0.0
    APOLLO_PORT=27000
-   NEO4J_URI=bolt://localhost:27687
    ```
 
 3. Validate your environment:
@@ -336,55 +333,25 @@ Set `SOPHIA_OTEL_SERVICE_NAME` and `HERMES_OTEL_SERVICE_NAME` to override the
 identities of peer services launched by that script. The CLI flushes queued
 telemetry when a command closes.
 
-### Python CLI Configuration (Legacy)
+### Python CLI Configuration
 
-You can also use a `config.yaml` file, though environment variables are preferred for consistency across the stack.
+Apollo resolves application interfaces from environment variables. Configure the
+applications available in the deployment:
 
-Create a `config.yaml` file:
-
-```yaml
-# config.yaml
-sophia:
-  host: localhost
-  port: 47000
-  timeout: 30
-  api_key: ${SOPHIA_API_KEY}  # Optional bearer token
-
-hermes:
-  host: localhost
-  port: 17000
-  timeout: 30
-  api_key: ${HERMES_API_KEY}
-  provider: openai        # Optional provider override
-  model: gpt-4o-mini      # Optional model override
-  temperature: 0.7        # Optional temperature (0.0 - 2.0)
-  max_tokens: 512         # Optional max completion tokens
-  system_prompt: ""       # Optional custom system prompt for chat
-
-persona_api:
-  host: localhost
-  port: 27000
-  timeout: 15
-  api_key: ${PERSONA_API_KEY}
-  
-hcg:
-  neo4j:
-    uri: bolt://localhost:27687
-    user: neo4j
-    password: password
-  milvus:
-    host: localhost
-    port: 27530
-```
-
-**Environment Variables:**
 ```bash
-# Optional API keys
-export SOPHIA_API_KEY=your_sophia_key
-export HERMES_API_KEY=your_hermes_key
+export SOPHIA_HOST=localhost
+export SOPHIA_PORT=47000
+export SOPHIA_API_TOKEN=your_sophia_token
+export HERMES_HOST=localhost
+export HERMES_PORT=17000
+export APOLLO_HOST=localhost
+export APOLLO_PORT=27000
 ```
 
-The `persona_api` block configures how the CLI and `apollo-api` proxy reach Sophia's persona diary endpoints. Leave the defaults if `apollo-api` is running locally on port `27000`; otherwise adjust host/port/API key so the `apollo-cli diary`/`chat` commands and the webapp can submit entries.
+Sophia owns graph storage, experience and the persona diary. The CLI uses
+Apollo’s API for diagnostics, diary reads and explicit diary entries. A persona
+endpoint set to Sophia’s address keeps the direct route. Streaming a reply
+records diagnostics and leaves diary writes to explicit commands.
 
 ### Web Dashboard Configuration
 
@@ -492,7 +459,7 @@ Integration tests require real service dependencies (Sophia, Hermes, Neo4j) to b
 
 **Integration Test Workflows:**
 - Apollo→Sophia health check chain
-- HCG entity/snapshot retrieval from Neo4j
+- HCG entity/snapshot retrieval through Sophia
 - Media upload→Sophia→Neo4j linkage
 - Persona diary create→retrieve workflow
 - GraphViewer data endpoint chains
@@ -554,15 +521,16 @@ Apollo uses standardized test stacks generated from the shared LOGOS template to
 - Milvus gRPC: `27530`
 - Milvus Metrics: `27091`
 - MinIO: `27900-27901`
+- Redis: `6379` (override with `APOLLO_TEST_REDIS_PORT`)
 - Sophia API (overlay): `47000`
 - Sophia Mock (optional): `28080`
-- Credentials: `neo4j/neo4jtest`
+- Credentials: `neo4j/logosdev`
 
 **Regenerating Test Stack:**
 ```bash
 cd ../logos
-poetry run render-test-stacks --repo apollo
-# Copy generated files from logos/tests/e2e/stack/apollo/ to apollo/containers/
+poetry run python infra/scripts/render_test_stacks.py --repo apollo
+poetry run python infra/scripts/copy_test_stacks.py --repo apollo
 ```
 
 **Test Stack Location:** `containers/`
@@ -571,6 +539,13 @@ poetry run render-test-stacks --repo apollo
 - `STACK_VERSION` - Template version hash
 
 Apollo-specific services (like the Sophia mock) are defined in `containers/docker-compose.test.apollo.yml` and can be edited locally.
+
+The default Compose project is now `apollo-test`. If upgrading an existing
+local test stack started under the implicit `containers` project, inspect
+`docker compose -p containers -f containers/docker-compose.test.yml -f containers/docker-compose.test.apollo.yml ps -a`.
+If the listed services belong to the old Apollo test stack, use the same command
+with `down` in place of `ps -a` before starting the new project. Explicit project
+names and `APOLLO_TEST_*_PORT` host-port overrides remain available.
 
 ### Code Quality
 
@@ -698,8 +673,8 @@ Apollo includes end-to-end tests in `tests/e2e/` that verify the complete goal�
 Apollo integrates with:
 
 - **Sophia**: Sends commands and receives state updates via REST API
-- **Neo4j**: Queries HCG for visualization (read-only)
-- **Milvus**: Not directly accessed (through Sophia)
+- **Hermes**: Language capabilities via REST API
+- **HCG and persona**: Read and annotation interfaces provided by Sophia
 
 ## Contributing
 

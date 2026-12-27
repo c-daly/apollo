@@ -1,13 +1,13 @@
 # HCG Visualization Data Layer
 
-This document describes the HCG (Hybrid Causal Graph) visualization data layer in Apollo, which provides read-only access to Neo4j data for visualization and monitoring.
+This document describes the HCG (Hybrid Causal Graph) visualization data layer in Apollo, which provides read-only access to HCG data through Sophia’s HTTP interfaces for visualization and monitoring.
 
 ## Architecture
 
 The data layer consists of three main components:
 
 1. **Python Backend** (`src/apollo/data/`)
-   - Neo4j read-only client
+   - Sophia HCG HTTP client
    - WebSocket server for real-time updates
    - SHACL-compliant data models
 
@@ -55,43 +55,42 @@ interface CWMState<T> {
 }
 ```
 
-### Neo4j Client
+### Sophia HCG Client
 
 The `HCGClient` in `src/apollo/data/hcg_client.py` provides read-only queries:
 
 ```python
-from apollo.config.settings import Neo4jConfig
+from apollo.config.settings import SophiaConfig
 from apollo.data import HCGClient
 
 # Create client
-config = Neo4jConfig(
-    uri="bolt://localhost:27687",
-    user="neo4j",
-    password="password"
+config = SophiaConfig(
+    host="localhost",
+    port=47000,
+    api_key="your_sophia_token",
 )
 
-# Use as context manager
-with HCGClient(config) as client:
-    # Get entities
-    entities = client.get_entities(entity_type="goal", limit=10)
-    
-    # Get states
-    states = client.get_states(limit=50)
-    
-    # Get processes
-    processes = client.get_processes(status="completed")
-    
-    # Get causal edges
-    edges = client.get_causal_edges(entity_id="goal_123")
-    
-    # Get plan history
-    plans = client.get_plan_history(goal_id="goal_123")
-    
-    # Get state history
-    history = client.get_state_history(state_id="state_456")
-    
-    # Get graph snapshot
-    snapshot = client.get_graph_snapshot(limit=200)
+client = HCGClient(config)
+# Get entities
+entities = client.get_entities(entity_type="goal", limit=10)
+
+# Get states
+states = client.get_states(limit=50)
+
+# Get processes
+processes = client.get_processes(status="completed")
+
+# Get causal edges
+edges = client.get_causal_edges(entity_id="goal_123")
+
+# Get plan history
+plans = client.get_plan_history(goal_id="goal_123")
+
+# Get state history
+history = client.get_state_history(state_id="state_456")
+
+# Get graph snapshot
+snapshot = client.get_graph_snapshot(limit=200)
 ```
 
 ### WebSocket Server
@@ -99,13 +98,13 @@ with HCGClient(config) as client:
 The WebSocket server provides real-time updates:
 
 ```python
-from apollo.config.settings import Neo4jConfig
+from apollo.config.settings import SophiaConfig
 from apollo.data.websocket_server import start_websocket_server
 
-config = Neo4jConfig(
-    uri="bolt://localhost:27687",
-    user="neo4j",
-    password="password"
+config = SophiaConfig(
+    host="localhost",
+    port=47000,
+    api_key="your_sophia_token",
 )
 
 # Start WebSocket server on port 8765
@@ -346,15 +345,15 @@ function HistoryTimeline() {
 
 ### Python Configuration
 
-Configure Neo4j connection in `config.yaml`:
+Configure the Sophia interface using the environment:
 
-```yaml
-hcg:
-  neo4j:
-    uri: bolt://localhost:7687
-    user: neo4j
-    password: password
+```bash
+export SOPHIA_HOST=localhost
+export SOPHIA_PORT=47000
+export SOPHIA_API_TOKEN=your_sophia_token
 ```
+
+Apollo can start with Sophia unavailable. Queries report the capability's availability and recover when Sophia becomes reachable.
 
 ### TypeScript Configuration
 

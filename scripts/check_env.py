@@ -49,9 +49,6 @@ OPTIONAL_VARS = {
     "HERMES_PORT": "17000",
     "APOLLO_HOST": "0.0.0.0",
     "APOLLO_PORT": "27000",
-    "NEO4J_URI": "bolt://localhost:7687",
-    "MILVUS_HOST": "localhost",
-    "MILVUS_PORT": "19530",
 }
 
 

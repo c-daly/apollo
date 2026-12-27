@@ -14,8 +14,7 @@ Apollo does not own business logic. It proxies to Sophia (cognition) and Hermes 
 - **Node** >=18, **npm** >=9 for the webapp
 - **Sophia** (port 47000) — cognitive core (planning, state, goals, simulation)
 - **Hermes** (port 17000) — language services (LLM chat, embeddings, STT/TTS)
-- **Neo4j** (7474/7687) — HCG graph storage (shared infrastructure, default ports)
-- **Milvus** (19530) — vector embeddings (shared infrastructure, default ports)
+- **Test infrastructure** — Neo4j and Milvus are provisioned for Sophia and Hermes; application runtime uses their HTTP interfaces.
 - SDKs: `logos-sophia-sdk` and `logos-hermes-sdk` from logos foundry (git tags)
 - Webapp vendors: `@logos/sophia-sdk` and `@logos/hermes-sdk` from `webapp/vendor/`
 
@@ -71,11 +70,11 @@ apollo/
 │   ├── api/server.py        # FastAPI app — all REST + WebSocket endpoints
 │   ├── cli/main.py          # Click CLI (apollo-cli)
 │   ├── client/              # Typed clients for Sophia, Hermes, Persona
-│   ├── config/settings.py   # Pydantic config (ApolloConfig, Neo4jConfig, etc.)
+│   ├── config/settings.py   # Pydantic service configuration
 │   ├── data/
-│   │   ├── hcg_client.py    # Neo4j HCG queries
+│   │   ├── hcg_client.py    # HCG presentation via Sophia HTTP
 │   │   ├── models.py        # Pydantic models (Entity, State, Process, etc.)
-│   │   ├── persona_store.py # Persona diary storage
+│   │   ├── persona_store.py # Persona entry interface adapter
 │   │   └── websocket_server.py  # Standalone WS server for HCG streaming
 │   ├── sdk/                 # SDK wrappers (build_sophia_sdk, build_hermes_sdk)
 │   └── env.py               # Environment helpers, port resolution
@@ -189,7 +188,7 @@ Interactive graph visualization of Sophia's Hierarchical Causal Graph:
 Documentation in `docs/`:
 - `API_CLIENTS.md` — client configuration
 - `AUTHENTICATION.md` — API key setup
-- `HCG_DATA_LAYER.md` — Neo4j data access patterns
+- `HCG_DATA_LAYER.md` — HCG data access patterns
 - `HERMES_SETUP.md` — Hermes integration
 - `PERSONA_DIARY.md`, `PERSONA_LLM_INTEGRATION.md` — persona system
 - `WEBSOCKET_PROTOCOL.md` — WebSocket protocol spec
