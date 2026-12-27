@@ -29,14 +29,14 @@ export default defineConfig({
     /* Screenshot on failure */
     screenshot: 'only-on-failure',
     /* Video on failure */
-    video: 'retain-on-failure',
+    video: !process.env.CI && process.env.E2E_VIDEO === 'off' ? 'off' : 'retain-on-failure',
   },
 
   /* Configure projects for major browsers */
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: { ...devices['Desktop Chrome'], channel: process.env.CHROME_CHANNEL || undefined },
     },
     {
       name: 'firefox',
@@ -49,7 +49,7 @@ export default defineConfig({
   ],
 
   /* Run your local dev server before starting the tests */
-  webServer: process.env.CI ? undefined : {
+  webServer: process.env.CI || process.env.BASE_URL ? undefined : {
     command: 'npm run dev -- --host --port 5173',
     url: 'http://localhost:5173',
     reuseExistingServer: !process.env.CI,

@@ -65,9 +65,9 @@ class TestApolloAPIHealth:
     def test_diagnostics_endpoint(self, apollo_api_url, api_available):
         """Diagnostics endpoint should return telemetry."""
 
-        resp = httpx.get(f"{apollo_api_url}/api/diagnostics", timeout=10)
-        # May return 200 with data or 404 if not implemented
-        assert resp.status_code in [200, 404]
+        resp = httpx.get(f"{apollo_api_url}/api/diagnostics/metrics", timeout=10)
+        assert resp.status_code == 200
+        assert "last_llm_session" in resp.json()
 
 
 class TestApolloHCGAPI:
@@ -227,25 +227,17 @@ class TestCompleteWorkflow:
 
     @pytest.mark.slow
     def test_goal_to_plan_to_state(self, sophia_client, neo4j_driver, unique_id: str):
-        """Test workflow: submit goal → generate plan → verify state."""
-        # Step 1: Submit command
+        """Read a plan response and the current world state through Apollo."""
         response = sophia_client.send_command(f"pick up test object {unique_id}")
         assert response.success, f"Command failed: {response.error}"
+        assert isinstance(response.data, dict)
+        assert response.data["plan_id"]
+        assert isinstance(response.data["plan"], list)
 
-        # Step 2: Verify plan was generated
-        if response.data:
-            plan = response.data.get("plan") or response.data
-            assert isinstance(plan, (dict, list))
-
-        # Step 3: Check state reflects command was processed
-        # Note: get_state may fail due to SDK oneOf deserialization issue
-        # We test the HTTP endpoint directly elsewhere
         state_response = sophia_client.get_state()
-        # Don't fail if state retrieval has SDK issues - the plan was created
-        if not state_response.success:
-            pytest.skip(
-                f"State retrieval skipped due to SDK issue: {state_response.error}"
-            )
+        assert state_response.success, f"State retrieval failed: {state_response.error}"
+        assert isinstance(state_response.data, dict)
+        assert isinstance(state_response.data["state"], dict)
 
     @pytest.mark.slow
     def test_persona_entry_to_retrieval(

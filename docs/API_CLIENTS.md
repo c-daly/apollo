@@ -33,12 +33,18 @@ embedding = hermes.embed_text("Pick up the red block")
 Every response inherits from `ServiceResponse`, so test fixtures and CLI commands can treat all service calls uniformly:
 
 ```python
-response = sophia.get_state(limit=5)
+response = sophia.get_state()
 if not response.success:
     raise RuntimeError(response.error)
 
-state = response.data  # already serialized via SDK model.to_dict()
+state = response.data["state"]
+history = sophia.get_state_history(limit=5, model_type="CWM_G")
 ```
+
+With no arguments, `get_state()` reads the current snapshot. Existing callers
+that supply a limit or model type get persisted history from `/cwm`. That
+endpoint accepts up to 100 records and an ISO timestamp cutoff. A nonempty
+opaque cursor returns a structured error with the supported alternative.
 
 ### Regenerating the Python SDKs
 
@@ -54,8 +60,14 @@ endpoints exposed by `apollo-api`. Those routes now persist entries via
 `PersonaDiaryStore` into Neo4j, emit diagnostics events, and serve filtered
 results back to the CLI/webapp. The client continues to return `ServiceResponse`
 objects so consumers handle success/error uniformly with the Sophia/Hermes
-clients, and it reads connection details from the `persona_api` block in
-`config.yaml`.
+clients, and it reads connection details from `PersonaApiConfig`.
+
+The CLI selects the Apollo `/api/persona/entries` route by default. When the
+configured persona base URL matches the configured Sophia base URL, the CLI
+continues to use Sophia's `/persona/entries` route.
+Direct `PersonaClient(config)` callers retain the path relative to their supplied
+base URL, including Sophia's `/persona/entries` endpoint and explicit `/api`
+base URLs.
 
 ## TypeScript (Web) Clients
 

@@ -16,12 +16,14 @@ import {
   ResponseError,
   SimulationRequest,
   SimulationResponse,
-  StateResponse as SophiaStateResponse,
+  StateResponse,
   SystemApi,
   WorldModelApi,
-  GetStateModelTypeEnum,
 } from '@logos/sophia-sdk'
-import type { HealthResponse } from '@logos/sophia-sdk'
+import type {
+  CWMStateListResponse as SdkCwmStateListResponse,
+  HealthResponse,
+} from '@logos/sophia-sdk'
 import type { Entity, Process, PlanHistory } from '../types/hcg'
 import { getSophiaConfig } from './config'
 
@@ -37,6 +39,14 @@ export interface SophiaResponse<T = unknown> {
   error?: string
 }
 
+interface LegacyStateResponse extends Record<string, unknown> {
+  states: unknown[]
+  cursor?: string | null
+  nextPollAfterMs?: number
+}
+
+type SophiaStateResponse = StateResponse | LegacyStateResponse
+
 interface SophiaClientDependencies {
   planningApi: PlanningApi
   systemApi: SystemApi
@@ -46,6 +56,24 @@ interface SophiaClientDependencies {
 const DEFAULT_TIMEOUT_MS = 30_000
 type FetchInput = Parameters<typeof fetch>[0]
 type FetchInit = Parameters<typeof fetch>[1]
+
+function cwmWireList(response: SdkCwmStateListResponse): CWMStateListResponse {
+  return {
+    states: response.states.map(state => ({
+      state_id: state.stateId,
+      model_type: state.modelType,
+      source: state.source,
+      timestamp: state.timestamp,
+      confidence: state.confidence,
+      status: state.status,
+      links: state.links ?? {},
+      tags: state.tags ?? [],
+      data: state.data,
+    })),
+    total: response.total,
+    model_type: response.modelType ?? null,
+  }
+}
 
 export class SophiaClient {
   private readonly planningApi: PlanningApi
@@ -83,7 +111,7 @@ export class SophiaClient {
     }
 
     const payload: PlanRequest = {
-      goal: command,
+      goal: { description: command, targetState: '' },
       metadata: { source: 'apollo-webapp' },
     }
 
@@ -100,17 +128,9 @@ export class SophiaClient {
     }
   }
 
-  async getState(
-    limit = 10,
-    cursor?: string,
-    modelType?: GetStateModelTypeEnum
-  ): Promise<SophiaResponse<SophiaStateResponse>> {
+  async getState(limit = 10): Promise<SophiaResponse<SophiaStateResponse>> {
     try {
-      const response = await this.worldModelApi.getState({
-        cursor,
-        limit,
-        modelType,
-      })
+      const response = await this.worldModelApi.getState()
       return this.success(response)
     } catch (error) {
       if (this.isNotFound(error)) {
@@ -120,12 +140,14 @@ export class SophiaClient {
     }
   }
 
-  async getPlans(limit = 10): Promise<SophiaResponse<SophiaStateResponse>> {
+  async getPlans(
+    limit = 10
+  ): Promise<SophiaResponse<CWMStateListResponse | LegacyStateResponse>> {
     try {
-      const response = await this.worldModelApi.getState({
+      const response = await this.worldModelApi.listPersistedCwmStates({
         limit,
       })
-      return this.success(response)
+      return this.success(cwmWireList(response))
     } catch (error) {
       if (this.isNotFound(error)) {
         return this.legacyGetPlans(limit)
@@ -136,6 +158,7 @@ export class SophiaClient {
 
   async createGoal(request: {
     goal: string
+    targetState?: string
     priority?: string
     metadata?: Record<string, unknown>
   }): Promise<SophiaResponse<PlanResponse>> {
@@ -147,7 +170,10 @@ export class SophiaClient {
     }
 
     const payload: PlanRequest = {
-      goal: request.goal,
+      goal: {
+        description: request.goal,
+        targetState: request.targetState ?? '',
+      },
       priority: request.priority,
       metadata: request.metadata,
     }
@@ -159,7 +185,11 @@ export class SophiaClient {
       return this.success(response)
     } catch (error) {
       if (this.isNotFound(error)) {
-        return this.legacyCreateGoal(payload)
+        return this.legacyCreateGoal({
+          goal: request.goal,
+          priority: request.priority,
+          metadata: request.metadata,
+        })
       }
       return this.failure('creating goal', error)
     }
@@ -173,7 +203,9 @@ export class SophiaClient {
       }
     }
 
-    const payload: PlanRequest = { goal: goalId }
+    const payload: PlanRequest = {
+      goal: { description: goalId, targetState: goalId },
+    }
 
     try {
       const response = await this.planningApi.createPlan({
@@ -261,35 +293,9 @@ export class SophiaClient {
   async getCWMStates(
     options?: GetCWMStatesOptions
   ): Promise<SophiaResponse<CWMStateListResponse>> {
-    const params: Record<string, string> = {}
-    if (options?.types) params.types = options.types
-    if (options?.afterTimestamp) params.after_timestamp = options.afterTimestamp
-    if (options?.limit !== undefined) params.limit = String(options.limit)
-
     try {
-      const url = new URL('/cwm', this.baseUrl)
-      Object.entries(params).forEach(([key, value]) => {
-        url.searchParams.set(key, value)
-      })
-
-      const response = await this.fetchWithTimeout(url.toString(), {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-          ...this.authHeaders(),
-        },
-      })
-
-      if (!response.ok) {
-        const text = await response.text()
-        return {
-          success: false,
-          error: text || `Sophia API error: ${response.statusText}`,
-        }
-      }
-
-      const data = (await response.json()) as CWMStateListResponse
-      return this.success(data)
+      const response = await this.worldModelApi.listPersistedCwmStates(options)
+      return this.success(cwmWireList(response))
     } catch (error) {
       return this.failure('retrieving CWM states', error)
     }
@@ -414,7 +420,7 @@ export class SophiaClient {
 
   private async legacyGetPlans(
     limit: number
-  ): Promise<SophiaResponse<SophiaStateResponse>> {
+  ): Promise<SophiaResponse<LegacyStateResponse>> {
     const response = await this.performLegacyRequest<unknown>({
       action: 'retrieving plans',
       method: 'GET',
@@ -424,9 +430,11 @@ export class SophiaClient {
     return this.normalizeLegacyStateResponse(response)
   }
 
-  private legacyCreateGoal(
-    payload: PlanRequest
-  ): Promise<SophiaResponse<PlanResponse>> {
+  private legacyCreateGoal(payload: {
+    goal: string
+    priority?: string
+    metadata?: Record<string, unknown>
+  }): Promise<SophiaResponse<PlanResponse>> {
     return this.performLegacyRequest({
       action: 'creating goal',
       method: 'POST',
@@ -534,14 +542,14 @@ export class SophiaClient {
 
   private normalizeLegacyStateResponse(
     response: SophiaResponse<unknown>
-  ): SophiaResponse<SophiaStateResponse> {
+  ): SophiaResponse<LegacyStateResponse> {
     if (!response.success) {
-      return response as SophiaResponse<SophiaStateResponse>
+      return { success: false, error: response.error }
     }
 
     const payload = response.data
     if (this.payloadHasStates(payload)) {
-      return response as SophiaResponse<SophiaStateResponse>
+      return this.success(payload)
     }
 
     if (this.isRecord(payload)) {
@@ -550,7 +558,7 @@ export class SophiaClient {
         cursor: undefined,
         nextPollAfterMs: undefined,
         ...payload,
-      } as SophiaStateResponse & Record<string, unknown>
+      } as LegacyStateResponse
 
       return {
         success: true,
@@ -565,18 +573,12 @@ export class SophiaClient {
         cursor: undefined,
         nextPollAfterMs: undefined,
         legacyPayload: payload,
-      } as SophiaStateResponse & { legacyPayload: unknown },
+      },
     }
   }
 
-  private payloadHasStates(payload: unknown): payload is {
-    states: SophiaStateResponse['states']
-  } {
-    return (
-      typeof payload === 'object' &&
-      payload !== null &&
-      'states' in (payload as Record<string, unknown>)
-    )
+  private payloadHasStates(payload: unknown): payload is LegacyStateResponse {
+    return this.isRecord(payload) && Array.isArray(payload.states)
   }
 
   private isRecord(value: unknown): value is Record<string, unknown> {
@@ -620,7 +622,8 @@ export class SophiaClient {
         const text = await response.text()
         return {
           success: false,
-          error: text || `Sophia API error while ${action}: ${response.statusText}`,
+          error:
+            text || `Sophia API error while ${action}: ${response.statusText}`,
         }
       }
 
@@ -682,9 +685,12 @@ export class SophiaClient {
     const params: Record<string, string> = {}
     if (filters.entry_type) params.entry_type = filters.entry_type
     if (filters.sentiment) params.sentiment = filters.sentiment
-    if (filters.related_process_id) params.related_process_id = filters.related_process_id
-    if (filters.related_goal_id) params.related_goal_id = filters.related_goal_id
-    if (filters.after_timestamp) params.after_timestamp = filters.after_timestamp
+    if (filters.related_process_id)
+      params.related_process_id = filters.related_process_id
+    if (filters.related_goal_id)
+      params.related_goal_id = filters.related_goal_id
+    if (filters.after_timestamp)
+      params.after_timestamp = filters.after_timestamp
     if (filters.limit !== undefined) params.limit = String(filters.limit)
     if (filters.offset !== undefined) params.offset = String(filters.offset)
 
@@ -721,7 +727,10 @@ export class SophiaClient {
   async updatePersonaEntry(
     entryId: string,
     update: Partial<
-      Pick<PersonaEntryFull, 'summary' | 'sentiment' | 'confidence' | 'emotion_tags' | 'metadata'>
+      Pick<
+        PersonaEntryFull,
+        'summary' | 'sentiment' | 'confidence' | 'emotion_tags' | 'metadata'
+      >
     >
   ): Promise<SophiaResponse<PersonaEntryFull>> {
     return this.performRequest<PersonaEntryFull>({
@@ -751,7 +760,8 @@ export class SophiaClient {
   ): Promise<SophiaResponse<SentimentResponse>> {
     const params: Record<string, string> = {}
     if (filters.limit !== undefined) params.limit = String(filters.limit)
-    if (filters.after_timestamp) params.after_timestamp = filters.after_timestamp
+    if (filters.after_timestamp)
+      params.after_timestamp = filters.after_timestamp
 
     return this.performRequest<SentimentResponse>({
       action: 'fetching persona sentiment',
@@ -815,7 +825,9 @@ export class SophiaClient {
    * Get a single HCG entity by ID.
    * Returns null if not found.
    */
-  async getHCGEntity(entityId: string): Promise<SophiaResponse<HCGEntity | null>> {
+  async getHCGEntity(
+    entityId: string
+  ): Promise<SophiaResponse<HCGEntity | null>> {
     const response = await this.performRequest<HCGEntity>({
       action: 'fetching HCG entity',
       method: 'GET',
@@ -875,7 +887,9 @@ export class SophiaClient {
    * Get the positional type layer: type-definition nodes with their member
    * counts and parent type. Used as entry chips for seeding the explorer.
    */
-  async getHCGTypes(limit: number = 50): Promise<SophiaResponse<HCGTypeSummary[]>> {
+  async getHCGTypes(
+    limit: number = 50
+  ): Promise<SophiaResponse<HCGTypeSummary[]>> {
     return this.performRequest<HCGTypeSummary[]>({
       action: 'fetching HCG types',
       method: 'GET',
@@ -934,7 +948,6 @@ export class SophiaClient {
     }
   }
 
-
   /**
    * Get processes from HCG.
    * Note: This endpoint may not be available on all backends.
@@ -979,14 +992,20 @@ export class SophiaClient {
     })
 
     // Map HCG Entity response to PlanHistory shape, filtering out malformed entries
-    const validStatuses: PlanHistory['status'][] = ['pending', 'executing', 'completed', 'failed']
+    const validStatuses: PlanHistory['status'][] = [
+      'pending',
+      'executing',
+      'completed',
+      'failed',
+    ]
 
     return {
       ...response,
       data: (response.data ?? []).reduce<PlanHistory[]>((acc, entity) => {
         const props = entity.properties
         const goalId = props?.goal_id as string | undefined
-        const createdAt = entity.created_at ?? (props?.created as string | undefined)
+        const createdAt =
+          entity.created_at ?? (props?.created as string | undefined)
 
         if (!entity.id || !goalId || !createdAt) return acc
 
@@ -1053,7 +1072,7 @@ export interface CWMState {
 export interface CWMStateListResponse {
   states: CWMState[]
   total: number
-  model_type?: string
+  model_type?: string | null
 }
 
 export interface GetCWMStatesOptions {
@@ -1069,7 +1088,11 @@ export interface GetCWMStatesOptions {
 // Persona Types
 // ---------------------------------------------------------------------------
 
-export type PersonaEntryType = 'belief' | 'decision' | 'observation' | 'reflection'
+export type PersonaEntryType =
+  | 'belief'
+  | 'decision'
+  | 'observation'
+  | 'reflection'
 export type PersonaSentiment = 'positive' | 'negative' | 'neutral' | 'mixed'
 
 export interface PersonaEntryCreate {

@@ -1,32 +1,36 @@
 
-# CWMStateLinks
+# DeliveryDetail
 
 
 ## Properties
 
 Name | Type
 ------------ | -------------
-`processIds` | Array&lt;string&gt;
-`planId` | string
-`entityIds` | Array&lt;string&gt;
-`mediaSampleId` | string
-`personaEntryId` | string
-`talosRunId` | string
+`kind` | string
+`status` | string
+`queueEventId` | string
+`providerRequestId` | string
+`source` | string
+`role` | string
+`payloadKind` | string
+`contextGeneration` | string
 
 ## Example
 
 ```typescript
-import type { CWMStateLinks } from '@logos/sophia-sdk'
+import type { DeliveryDetail } from '@logos/sophia-sdk'
 
 // TODO: Update the object below with actual values
 const example = {
-  "processIds": null,
-  "planId": null,
-  "entityIds": null,
-  "mediaSampleId": null,
-  "personaEntryId": null,
-  "talosRunId": null,
-} satisfies CWMStateLinks
+  "kind": null,
+  "status": null,
+  "queueEventId": null,
+  "providerRequestId": null,
+  "source": null,
+  "role": null,
+  "payloadKind": null,
+  "contextGeneration": null,
+} satisfies DeliveryDetail
 
 console.log(example)
 
@@ -35,7 +39,7 @@ const exampleJSON: string = JSON.stringify(example)
 console.log(exampleJSON)
 
 // Parse the JSON string back to an object
-const exampleParsed = JSON.parse(exampleJSON) as CWMStateLinks
+const exampleParsed = JSON.parse(exampleJSON) as DeliveryDetail
 console.log(exampleParsed)
 ```
 

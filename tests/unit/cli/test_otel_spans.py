@@ -1,12 +1,19 @@
 """Tests for OpenTelemetry span creation in Apollo CLI commands."""
 
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import Mock, patch
 
 import pytest
 from click.testing import CliRunner
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+from apollo.config.settings import (
+    ApolloConfig,
+    HermesConfig,
+    PersonaApiConfig,
+    SophiaConfig,
+)
 
 
 @pytest.fixture()
@@ -53,12 +60,16 @@ def mock_sophia_client():
 @pytest.fixture()
 def mock_cli_context(mock_sophia_client):
     """Patch CLI context setup to avoid real service connections."""
-    mock_config = MagicMock()
+    config = ApolloConfig(
+        sophia=SophiaConfig(host="localhost", port=47000),
+        hermes=HermesConfig(host="localhost", port=17000),
+        persona_api=PersonaApiConfig(host="localhost", port=27000),
+    )
     mock_hermes = Mock()
     mock_persona = Mock()
 
     with patch("apollo.cli.main.ApolloConfig") as MockConfig:
-        MockConfig.load.return_value = mock_config
+        MockConfig.load.return_value = config
         with patch("apollo.cli.main.SophiaClient", return_value=mock_sophia_client):
             with patch("apollo.cli.main.HermesClient", return_value=mock_hermes):
                 with patch("apollo.cli.main.PersonaClient", return_value=mock_persona):
@@ -78,7 +89,29 @@ def test_plan_command_creates_span(span_capture, mock_cli_context):
     assert "apollo.cli.plan" in span_names
 
     plan_span = next(s for s in spans if s.name == "apollo.cli.plan")
-    assert plan_span.attributes.get("plan.goal") is not None
+    assert plan_span.attributes.get("plan.goal_length") is not None
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_cli_invocation_flushes_on_close(
+    monkeypatch, mock_cli_context, mock_sophia_client, fail
+):
+    import apollo.cli.main as cli_mod
+
+    events = []
+    monkeypatch.setattr(cli_mod, "_OTEL_AVAILABLE", True)
+    monkeypatch.setattr(
+        cli_mod, "load_env_file", lambda: {"OTEL_CONSOLE_EXPORT": "true"}
+    )
+    monkeypatch.setattr(
+        cli_mod, "setup_service_telemetry", lambda name, env: events.append((name, env))
+    )
+    monkeypatch.setattr(cli_mod, "flush_telemetry", lambda: events.append("flush"))
+    if fail:
+        mock_sophia_client.invoke_planner.side_effect = RuntimeError("command failure")
+    result = CliRunner().invoke(cli_mod.cli, ["plan", "goal"])
+    assert (result.exit_code != 0) is fail
+    assert events == [("apollo-cli", {"OTEL_CONSOLE_EXPORT": "true"}), "flush"]
 
 
 def test_execute_command_creates_span(span_capture, mock_cli_context):

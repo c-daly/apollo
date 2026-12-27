@@ -14,6 +14,7 @@ from apollo.sdk import (
     SophiaSDK,
     build_sophia_sdk,
     execute_sophia_call,
+    trace_headers,
 )
 
 
@@ -44,33 +45,60 @@ class SophiaClient:
         if not command:
             return SophiaResponse(success=False, error="Command cannot be empty")
 
-        goal = PlanRequestGoal(description=command, target_state="user_command")
+        goal = PlanRequestGoal(description=command, target_state="")
         request = PlanRequest(goal=goal, metadata={"source": "apollo-cli"})
         return self._submit_plan(request, context="sending command")
 
     def get_state(
         self,
-        limit: int = 10,
-        cursor: Optional[str] = None,
-        model_type: Optional[str] = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+        model_type: str | None = None,
     ) -> SophiaResponse:
-        """Get current agent state from Sophia."""
+        """Read the current snapshot, or persisted history for legacy filter calls."""
+        if cursor:
+            return SophiaResponse(
+                success=False,
+                error="Sophia has no opaque CWM cursor. Use get_state_history(after_timestamp=...) with an ISO timestamp.",
+            )
+        if limit is not None or model_type is not None or cursor is not None:
+            return self.get_state_history(
+                limit=10 if limit is None else limit, model_type=model_type
+            )
         success, data, error = execute_sophia_call(
             self._sdk,
             "retrieving state",
             lambda: self._sdk.world_model.get_state(
-                cursor=cursor,
-                limit=limit,
-                model_type=model_type,
                 _request_timeout=self.timeout,
+                _headers=trace_headers(),
             ),
         )
         return SophiaResponse(success=success, data=data, error=error)
 
     def get_plans(self, limit: int = 10) -> SophiaResponse:
-        """Fetch recent planning/state history (via CWM state)."""
-        # The current API returns recent CWM states; we expose the same helper.
-        return self.get_state(limit=limit)
+        """Fetch persisted CWM history for the CLI plans view."""
+        return self.get_state_history(limit=limit)
+
+    def get_state_history(
+        self,
+        limit: int = 10,
+        *,
+        model_type: str | None = None,
+        after_timestamp: str | None = None,
+    ) -> SophiaResponse:
+        """Read persisted CWM records through Sophia's /cwm endpoint."""
+        success, data, error = execute_sophia_call(
+            self._sdk,
+            "retrieving CWM history",
+            lambda: self._sdk.world_model.list_persisted_cwm_states(
+                limit=limit,
+                types=model_type.lower() if model_type is not None else None,
+                after_timestamp=after_timestamp,
+                _request_timeout=self.timeout,
+                _headers=trace_headers(),
+            ),
+        )
+        return SophiaResponse(success=success, data=data, error=error)
 
     def create_goal(
         self, goal: str, metadata: Optional[Dict[str, Any]] = None
@@ -84,7 +112,7 @@ class SophiaClient:
         metadata_copy = dict(metadata) if metadata else {}
         priority = metadata_copy.pop("priority", None)
 
-        goal_obj = PlanRequestGoal(description=goal, target_state="user_goal")
+        goal_obj = PlanRequestGoal(description=goal, target_state="")
         request = PlanRequest(
             goal=goal_obj,
             metadata=metadata_copy or None,
@@ -145,6 +173,7 @@ class SophiaClient:
             lambda: self._sdk.planning.run_simulation(
                 request,
                 _request_timeout=self.timeout,
+                _headers=trace_headers(),
             ),
         )
         return SophiaResponse(success=success, data=data, error=error)
@@ -155,7 +184,8 @@ class SophiaClient:
             self._sdk,
             "performing health check",
             lambda: self._sdk.system.health_check(
-                _request_timeout=min(5, self.timeout)
+                _request_timeout=min(5, self.timeout),
+                _headers=trace_headers(),
             ),
         )
         return success
@@ -170,6 +200,7 @@ class SophiaClient:
             lambda: self._sdk.planning.create_plan(
                 request,
                 _request_timeout=self.timeout,
+                _headers=trace_headers(),
             ),
         )
         return SophiaResponse(success=success, data=data, error=error)

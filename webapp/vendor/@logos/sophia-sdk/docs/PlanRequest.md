@@ -6,7 +6,8 @@
 
 Name | Type
 ------------ | -------------
-`goal` | string
+`correlationId` | string
+`goal` | [PlanRequestGoal](PlanRequestGoal.md)
 `context` | { [key: string]: any; }
 `constraints` | Array&lt;string&gt;
 `priority` | string
@@ -19,6 +20,7 @@ import type { PlanRequest } from '@logos/sophia-sdk'
 
 // TODO: Update the object below with actual values
 const example = {
+  "correlationId": null,
   "goal": null,
   "context": null,
   "constraints": null,

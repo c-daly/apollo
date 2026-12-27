@@ -6,6 +6,7 @@ stream telemetry, and serve real-time diagnostics.
 
 import asyncio
 import contextlib
+import logging
 import json
 import os
 from collections import deque
@@ -37,7 +38,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from apollo.client.hermes_client import HermesClient
 from apollo.client.hcg_query_client import HCGQueryError
@@ -56,10 +57,12 @@ from apollo.data.models import (
 )
 from logos_hermes_sdk.models.llm_message import LLMMessage
 from logos_hermes_sdk.models.llm_request import LLMRequest
+from logos_events.language import ConversationMessagePage
+from apollo.sdk import _normalize_base_url, trace_headers
 
 try:
-    from logos_observability import setup_telemetry, get_tracer
-    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+    from logos_config import load_env_file
+    from logos_observability import setup_service_telemetry, flush_telemetry, get_tracer
     from opentelemetry.trace import StatusCode
 
     tracer = get_tracer("apollo.api")
@@ -94,12 +97,16 @@ except ImportError:
         def start_as_current_span(self, name: str, **kw: Any) -> _NoopSpan:
             return _NoopSpan()
 
-    setup_telemetry = None  # type: ignore[assignment]
-    FastAPIInstrumentor = None  # type: ignore[assignment,misc]
+    setup_service_telemetry = None  # type: ignore[assignment]
+    flush_telemetry = None  # type: ignore[assignment]
     StatusCode = SimpleNamespace(ERROR=None, OK=None)  # type: ignore[assignment,misc]
     tracer = _NoopTracer()  # type: ignore[assignment]
     _OTEL_AVAILABLE = False
 
+try:
+    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+except ImportError:
+    FastAPIInstrumentor = None  # type: ignore[assignment,misc]
 
 # Global HCG client instance
 hcg_client: Optional[HCGClient] = None
@@ -331,17 +338,24 @@ diagnostics_manager = DiagnosticsManager()
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """FastAPI lifespan context manager."""
-    global hcg_client, diagnostics_task, persona_store, hermes_client
+    try:
+        if _OTEL_AVAILABLE:
+            setup_service_telemetry("apollo-api", env=load_env_file())
+            if FastAPIInstrumentor is None:
+                logging.getLogger(__name__).warning(
+                    "FastAPI telemetry instrumentation unavailable"
+                )
+        async with _service_lifespan(app):
+            yield
+    finally:
+        if _OTEL_AVAILABLE:
+            await asyncio.to_thread(flush_telemetry)
 
-    # Initialize OpenTelemetry
-    if _OTEL_AVAILABLE:
-        otlp_endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
-        setup_telemetry(
-            service_name=os.getenv("OTEL_SERVICE_NAME", "apollo-api"),
-            export_to_console=os.getenv("OTEL_CONSOLE_EXPORT", "false").lower()
-            == "true",
-            otlp_endpoint=otlp_endpoint,
-        )
+
+@asynccontextmanager
+async def _service_lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Own clients and the diagnostics poller for one application lifespan."""
+    global hcg_client, diagnostics_task, persona_store, hermes_client
 
     # Interface clients do not connect to peers during startup.
     config = ApolloConfig.load()
@@ -446,7 +460,7 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
-if _OTEL_AVAILABLE:
+if _OTEL_AVAILABLE and FastAPIInstrumentor is not None:
     FastAPIInstrumentor.instrument_app(app)
 
 # Configure CORS
@@ -464,12 +478,20 @@ origins = [
     "http://0.0.0.0:3010",
 ]
 
+# The ordinary launcher may choose a different local webapp port. Retain
+# the default origins while admitting that explicitly configured local UI.
+if webapp_port := os.getenv("WEBAPP_PORT"):
+    origins.extend(
+        f"http://{host}:{webapp_port}" for host in ("localhost", "127.0.0.1", "0.0.0.0")
+    )
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID", "X-Conversation-ID"],
 )
 
 
@@ -751,11 +773,96 @@ async def get_graph_snapshot(
             )
 
 
+@app.get(
+    "/api/chat/messages",
+    response_model=ConversationMessagePage,
+    operation_id="listConversationMessages",
+)
+async def list_conversation_messages(
+    conversation_id: str = Query(min_length=1, max_length=512, pattern=r"\S"),
+    life_id: Optional[str] = Query(None, min_length=1, max_length=512, pattern=r"\S"),
+    after_sequence: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=100),
+) -> ConversationMessagePage:
+    """Replay completed conversation utterances from their owning life in Sophia."""
+    config = ApolloConfig.load().sophia
+    token = config.api_key or os.getenv("SOPHIA_API_TOKEN")
+    if not token:
+        raise HTTPException(status_code=503, detail="Sophia API token not configured")
+    params: dict[str, str | int] = {
+        "conversation_id": conversation_id,
+        "after_sequence": after_sequence,
+        "limit": limit,
+    }
+    if life_id is not None:
+        params["life_id"] = life_id
+    sophia_url = _normalize_base_url(config.host, config.port)
+    try:
+        response = await app.state.http_client.get(
+            f"{sophia_url}/conversations/messages",
+            params=params,
+            headers=trace_headers({"Authorization": f"Bearer {token}"}),
+            timeout=config.timeout,
+        )
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        if status in (404, 409, 422):
+            # A generic 404 also covers an older Sophia without this endpoint.
+            if status == 404:
+                try:
+                    missing_endpoint = exc.response.json() == {"detail": "Not Found"}
+                except ValueError:
+                    missing_endpoint = True
+                if missing_endpoint:
+                    raise HTTPException(
+                        status_code=503, detail="Sophia conversation feed unavailable"
+                    ) from exc
+            raise HTTPException(
+                status_code=status, detail="Sophia conversation scope unavailable"
+            ) from exc
+        raise HTTPException(
+            status_code=503, detail="Sophia conversation feed unavailable"
+        ) from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(
+            status_code=503, detail="Sophia conversation feed unavailable"
+        ) from exc
+
+    try:
+        page = ConversationMessagePage.model_validate_json(response.content)
+        if (
+            page.conversation_id != conversation_id
+            or (life_id is not None and page.life_id != life_id)
+            or page.next_sequence < after_sequence
+            or (page.has_more and page.next_sequence == after_sequence)
+            or len(page.messages) > limit
+            or any(message.sequence <= after_sequence for message in page.messages)
+        ):
+            raise ValueError("Conversation page does not match the requested scope")
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(
+            status_code=502, detail="Invalid conversation feed from Sophia"
+        ) from exc
+    return page
+
+
 @app.post("/api/chat/stream")
 async def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
-    """Stream Hermes completions back to the client while logging telemetry/persona."""
+    """Stream Hermes completions and record telemetry without creating diary entries."""
     if not hermes_client:
         raise HTTPException(status_code=503, detail="Hermes client not configured")
+
+    metadata = _sanitize_metadata(dict(request.metadata or {}))
+    request_id = str(uuid4())
+    conversation_id = request_id
+    # Match Hermes' normalization so the browser can inspect the accepted scope.
+    for key in ("conversation_id", "session_id"):
+        value = metadata.get(key)
+        if isinstance(value, str) and value.strip():
+            conversation_id = value.strip()
+            break
+    correlation = {"request_id": request_id, "conversation_id": conversation_id}
 
     async def event_stream() -> AsyncGenerator[str, None]:
         with tracer.start_as_current_span("apollo.api.chat") as span:
@@ -766,26 +873,25 @@ async def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
             if request.model:
                 span.set_attribute("chat.model", request.model)
 
-            metadata = _sanitize_metadata(dict(request.metadata or {}))
             start_time = time.perf_counter()
             try:
                 llm_request = _build_llm_request(request, metadata)
                 hermes_response = await asyncio.to_thread(
-                    hermes_client.llm_generate, llm_request
+                    hermes_client.llm_generate, llm_request, request_id=request_id
                 )
                 if not hermes_response.success or not hermes_response.data:
                     message = (
                         hermes_response.error
                         or "Hermes did not return a completion response."
                     )
-                    yield _sse_event({"type": "error", "message": message})
+                    yield _sse_event(
+                        {"type": "error", "message": message, **correlation}
+                    )
                     return
 
                 llm_payload = hermes_response.data
                 content = _extract_completion_text(llm_payload)
-                accumulated = ""
                 for chunk in _chunk_text(content):
-                    accumulated += chunk
                     yield _sse_event({"type": "chunk", "content": chunk})
 
                 usage = llm_payload.get("usage") or {}
@@ -815,22 +921,25 @@ async def chat_stream(request: ChatStreamRequest) -> StreamingResponse:
                 yield _sse_event(
                     {
                         "type": "end",
-                        "content": accumulated,
+                        "content": content,
                         "usage": usage,
+                        **correlation,
                     }
                 )
             except Exception as exc:  # noqa: BLE001
-                span.record_exception(exc)
-                span.set_status(StatusCode.ERROR, str(exc))
+                span.set_status(StatusCode.ERROR, type(exc).__name__)
                 await diagnostics_manager.record_log(
                     "error", f"Chat stream failed: {exc}"
                 )
-                yield _sse_event({"type": "error", "message": str(exc)})
+                yield _sse_event({"type": "error", "message": str(exc), **correlation})
 
     return StreamingResponse(
         event_stream(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache"},
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Request-ID": request_id,
+        },
     )
 
 
@@ -854,20 +963,8 @@ def _build_llm_request(
 
 
 def _chunk_text(content: str, chunk_size: int = 200) -> List[str]:
-    if not content:
-        return []
-    chunks: List[str] = []
-    buffer = ""
-    for token in content.split(" "):
-        candidate = f"{buffer} {token}".strip()
-        if len(candidate) > chunk_size and buffer:
-            chunks.append(buffer)
-            buffer = token
-        else:
-            buffer = candidate
-    if buffer:
-        chunks.append(buffer)
-    return chunks
+    """Preserve the exact completion when Apollo concatenates the streamed chunks."""
+    return [content[i : i + chunk_size] for i in range(0, len(content), chunk_size)]
 
 
 def _extract_completion_text(llm_payload: Dict[str, Any]) -> str:
@@ -1219,7 +1316,6 @@ async def upload_media(
     """
     with tracer.start_as_current_span("apollo.api.media.upload") as span:
         span.set_attribute("media.content_type", media_type)
-        span.set_attribute("media.filename", file.filename or "unknown")
         # Server-side size validation - enforce 100 MB limit
         MAX_FILE_SIZE = 100 * 1024 * 1024  # 100 MB in bytes
 
@@ -1262,7 +1358,7 @@ async def upload_media(
                 f"{hermes_url}/ingest/media",
                 files=files,
                 data=data,
-                headers=headers,
+                headers=trace_headers(headers),
                 timeout=config.hermes.timeout,
             )
             response.raise_for_status()
@@ -1328,7 +1424,7 @@ async def list_media_samples(
         List of media samples with metadata
     """
     config = ApolloConfig.load()
-    sophia_url = f"http://{config.sophia.host}:{config.sophia.port}"
+    sophia_url = _normalize_base_url(config.sophia.host, config.sophia.port)
     sophia_token = config.sophia.api_key or os.getenv("SOPHIA_API_TOKEN")
 
     if not sophia_token:
@@ -1345,7 +1441,7 @@ async def list_media_samples(
         response = await app.state.http_client.get(
             f"{sophia_url}/media/samples",
             params=params,
-            headers={"Authorization": f"Bearer {sophia_token}"},
+            headers=trace_headers({"Authorization": f"Bearer {sophia_token}"}),
             timeout=config.sophia.timeout,
         )
         response.raise_for_status()
@@ -1379,7 +1475,7 @@ async def get_media_sample(sample_id: str) -> dict:
         Media sample details with metadata
     """
     config = ApolloConfig.load()
-    sophia_url = f"http://{config.sophia.host}:{config.sophia.port}"
+    sophia_url = _normalize_base_url(config.sophia.host, config.sophia.port)
     sophia_token = config.sophia.api_key or os.getenv("SOPHIA_API_TOKEN")
 
     if not sophia_token:
@@ -1391,7 +1487,7 @@ async def get_media_sample(sample_id: str) -> dict:
     try:
         response = await app.state.http_client.get(
             f"{sophia_url}/media/samples/{sample_id}",
-            headers={"Authorization": f"Bearer {sophia_token}"},
+            headers=trace_headers({"Authorization": f"Bearer {sophia_token}"}),
             timeout=config.sophia.timeout,
         )
         response.raise_for_status()

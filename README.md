@@ -169,11 +169,17 @@ apollo-cli embed "Pick up the red block" --model small-e5
 # Chat through Hermes (/llm) with persona context
 apollo-cli chat "Summarize current HCG status and next steps"
 
+# Continue an explicitly named conversation across CLI invocations
+apollo-cli chat "My focus today is visual reasoning" --conversation-id research-session
+apollo-cli chat "What should I investigate next?" --conversation-id research-session
+
 # Override provider/model/temperature for an ad-hoc run
 apollo-cli chat "Draft a plan for tidying the lab" --provider openai --model gpt-4o-mini --temperature 0.2
 ```
 
 Both the CLI `chat` command and the Apollo web chat automatically pull the most recent persona-diary entries (default: 5) and prepend them to the Hermes system prompt so responses stay grounded in Sophia's latest beliefs/decisions. Use `--persona-limit` or `--no-persona` to tune that behaviour in the CLI.
+
+The web chat restores its conversation on reload. Select **New conversation** to start with a separate identity and empty message history. Each CLI invocation starts a new conversation unless `--conversation-id` is supplied. Reuse the same explicit ID to continue a CLI conversation. IDs may be chosen by the caller, with surrounding whitespace removed and empty IDs rejected.
 
 ### Hermes LLM Gateway
 
@@ -212,6 +218,14 @@ SOPHIA_API_KEY="sophia_dev" SOPHIA_PORT="47000" python -m hermes.main
 ```
 
 See [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md) for the complete authentication chain, common issues, and troubleshooting.
+
+For an isolated run with dependencies already installed, use
+`./scripts/run_apollo.sh --preinstalled --skip-infra` from a dedicated checkout.
+Provide a dedicated `APOLLO_RUNTIME_DIR` for PID files and logs, `NEO4J_URI`,
+`REDIS_HOST` and `REDIS_PORT`, and `MILVUS_HOST` and `MILVUS_PORT` for the running
+test stores. Supply any required store credentials and use free service ports
+when running alongside another stack. This mode saves the browser's service
+settings in the Vite process environment and disables demo seeding.
 
 ### Shared SDK Clients
 
@@ -303,6 +317,22 @@ Apollo supports configuration through environment variables (recommended) or YAM
 
 The `start_demo.sh` script will automatically source this `.env` file and validate the environment before starting services.
 
+### Observability
+
+Start the shared [logos-otel](https://github.com/c-daly/logos-otel) stack
+independently. The API and CLI default to `http://localhost:4317` and service
+identities `apollo-api` and `apollo-cli`. Use `OTEL_SDK_DISABLED=true` to disable
+the SDK or an empty `OTEL_EXPORTER_OTLP_ENDPOINT` to disable network export.
+Test containers are disabled by default. For an export trial, set
+`OTEL_SDK_DISABLED=false` and supply a collector address reachable from the
+container.
+
+The ordinary `run_apollo.sh` launcher defaults the web dashboard to port 3010
+so it can coexist with Grafana on port 3000. `WEBAPP_PORT` overrides the port.
+Set `SOPHIA_OTEL_SERVICE_NAME` and `HERMES_OTEL_SERVICE_NAME` to override the
+identities of peer services launched by that script. The CLI flushes queued
+telemetry when a command closes.
+
 ### Python CLI Configuration
 
 Apollo resolves application interfaces from environment variables. Configure the
@@ -318,10 +348,10 @@ export APOLLO_HOST=localhost
 export APOLLO_PORT=27000
 ```
 
-The Sophia connection settings configure graph access, diary reads and manual
-persona entries. The Apollo connection settings specify the endpoint for CLI
-diagnostics. Chat replies are streamed and logged as diagnostics; Sophia owns
-experiential memory.
+Sophia owns graph storage, experience and the persona diary. The CLI uses
+Apollo’s API for diagnostics, diary reads and explicit diary entries. A persona
+endpoint set to Sophia’s address keeps the direct route. Streaming a reply
+records diagnostics and leaves diary writes to explicit commands.
 
 ### Web Dashboard Configuration
 

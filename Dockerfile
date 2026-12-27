@@ -1,4 +1,4 @@
-FROM ghcr.io/c-daly/logos-foundry:0.7.2
+FROM ghcr.io/c-daly/logos-foundry:0.7.7@sha256:168f1f6ee695452fdaafecf7f9b946e5afa7679c1265766ca09f962650e9a1ac
 
 WORKDIR /app/apollo
 

@@ -26,9 +26,13 @@ class _StubHermesClient:
     def __init__(self, response: _StubHermesResponse) -> None:
         self._response = response
         self.requests: List[Any] = []
+        self.request_ids: List[str | None] = []
 
-    def llm_generate(self, request: Any) -> _StubHermesResponse:
+    def llm_generate(
+        self, request: Any, request_id: str | None = None
+    ) -> _StubHermesResponse:
         self.requests.append(request)
+        self.request_ids.append(request_id)
         return self._response
 
 
@@ -56,12 +60,16 @@ def _collect_sse_payloads(response) -> List[dict]:
 def test_chat_stream_emits_chunks_without_creating_persona_observations(
     monkeypatch,
 ) -> None:
-    """Ensure Hermes output streams without creating persona observations."""
+    """Preserve every chunk and its provenance without writing an automatic diary entry."""
+    completion = (
+        " \tHello from Hermes.  " * 12
+        + '\r\nAn earlier message mentioned "A", "B" together.\nCafé 🐦\t '
+    )
     hermes_payload = {
         "id": "resp-123",
         "provider": "openai",
         "model": "gpt-4o-mini",
-        "choices": [{"message": {"content": "Hello from Hermes."}}],
+        "choices": [{"message": {"content": completion}}],
         "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
     }
     stub_client = _StubHermesClient(_StubHermesResponse(data=hermes_payload))
@@ -77,7 +85,10 @@ def test_chat_stream_emits_chunks_without_creating_persona_observations(
         ],
         "metadata": {
             "session_id": "session-1",
+            "conversation_id": "conversation-1",
             "surface": "apollo-webapp.chat-panel",
+            "persona_context_used": False,
+            "details": {"source": "test"},
             "discard": "",
         },
         "provider": "openai",
@@ -88,11 +99,25 @@ def test_chat_stream_emits_chunks_without_creating_persona_observations(
         with client.stream("POST", "/api/chat/stream", json=payload) as response:
             assert response.status_code == 200
             events = _collect_sse_payloads(response)
+            assert response.headers["X-Request-ID"] == stub_client.request_ids[0]
 
     assert len(events) >= 2
     assert events[0]["type"] == "chunk"
     assert events[-1]["type"] == "end"
-    assert "Hello from Hermes." in events[-1]["content"]
+    assert "".join(e["content"] for e in events if e["type"] == "chunk") == completion
+    assert events[-1]["content"] == completion
+    assert events[-1]["usage"] == hermes_payload["usage"]
+    assert events[-1]["request_id"] == stub_client.request_ids[0]
+    assert events[-1]["conversation_id"] == "conversation-1"
+    assert len(stub_client.requests) == 1
+    hermes_request = stub_client.requests[0]
+    forwarded_metadata = {
+        k: v for k, v in payload["metadata"].items() if k != "discard"
+    }
+    assert hermes_request.metadata == forwarded_metadata
+    assert hermes_request.provider == payload["provider"]
+    assert hermes_request.model == payload["model"]
+    assert server.diagnostics_manager.get_telemetry().last_llm_session == "session-1"
     assert not persona_store.entries
 
 
@@ -117,6 +142,8 @@ def test_chat_stream_handles_hermes_failure(monkeypatch) -> None:
     assert status_code == 200
     assert events and events[0]["type"] == "error"
     assert "Hermes unavailable" in events[0]["message"]
+    assert events[0]["request_id"] == stub_client.request_ids[0]
+    assert events[0]["conversation_id"] == stub_client.request_ids[0]
 
 
 def test_build_llm_request_requires_messages() -> None:
@@ -126,12 +153,13 @@ def test_build_llm_request_requires_messages() -> None:
         server._build_llm_request(stream_request, {})
 
 
-def test_chunk_text_honors_chunk_size() -> None:
+@pytest.mark.parametrize("content", ["", " \t\n  ", "café 🐦" * 30, "token " * 30])
+def test_chunk_text_honors_chunk_size(content: str) -> None:
     """_chunk_text should split long content into bounded segments."""
-    content = " ".join(f"token-{i}" for i in range(30))
     chunks = server._chunk_text(content, chunk_size=20)
-    assert len(chunks) > 1
-    assert all(len(chunk) <= 20 for chunk in chunks[:-1])
+    assert len(chunks) == (len(content) + 19) // 20
+    assert all(len(chunk) <= 20 for chunk in chunks)
+    assert "".join(chunks) == content
 
 
 def test_sanitize_metadata_discards_empty_values() -> None:

@@ -1,0 +1,222 @@
+.ci-vector-evidence {
+  min-width: 0;
+}
+
+.ci-vector-composition ul {
+  display: grid;
+  gap: 0.4rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ci-vector-composition ul ul {
+  border-left: 1px solid var(--ci-border, #363b49);
+  margin-left: 0.8rem;
+  margin-top: 0.45rem;
+  padding-left: 0.85rem;
+}
+
+.ci-vector-composition ul ul > li {
+  position: relative;
+}
+
+.ci-vector-composition ul ul > li::before {
+  content: '';
+  position: absolute;
+  left: -0.85rem;
+  top: 1.05rem;
+  width: 0.8rem;
+  border-top: 1px solid var(--ci-border, #363b49);
+}
+
+.ci-vector-composition button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem;
+  text-align: left;
+  min-width: 0;
+  width: 100%;
+}
+
+.ci-vector-composition button[aria-pressed='true'] {
+  background: #34394d;
+  border-color: var(--ci-accent, #aca9ff);
+}
+
+.ci-vector-composition button > small,
+.ci-vector-composition button > code {
+  color: var(--ci-muted, #acb2c0);
+  overflow-wrap: anywhere;
+  font-size: 0.7rem;
+}
+
+.ci-vector-time {
+  margin: 0.55rem 0;
+}
+
+.ci-vector-member-control,
+.ci-vector-coordinate-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.45rem;
+  margin: 0.65rem 0;
+  font-size: 0.78rem;
+}
+
+.ci-vector-member-control label,
+.ci-vector-coordinate-input {
+  color: var(--ci-muted, #acb2c0);
+}
+
+.ci-vector-member-control label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.ci-vector-member-control input,
+.ci-vector-coordinate-input input {
+  width: 6.5rem;
+  max-width: 100%;
+  border-radius: 0.35rem;
+  color: inherit;
+  background: var(--ci-panel, #1c1e24);
+  border: 1px solid var(--ci-border, #363b49);
+  padding: 0.48rem;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ci-vector-readback-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.8rem 0 0.35rem;
+}
+
+.ci-vector-readback-title strong {
+  font-size: 0.9rem;
+}
+
+.ci-vector-readback-title span {
+  font-size: 0.68rem;
+  color: #8fdfbf;
+  background: #223d34;
+  border: 1px solid #426455;
+  padding: 0.15rem 0.38rem;
+  border-radius: 0.25rem;
+}
+
+.ci-vector-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 105px), 1fr));
+  gap: 0.4rem;
+  margin: 0.65rem 0;
+}
+
+.ci-vector-metrics div {
+  min-width: 0;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--ci-border, #363b49);
+  border-radius: 0.3rem;
+}
+
+.ci-vector-metrics dt,
+.ci-vector-digest span {
+  font-size: 0.72rem;
+  color: var(--ci-muted, #acb2c0);
+}
+
+.ci-vector-metrics dd {
+  font-size: 0.88rem;
+  margin: 0.2rem 0 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.ci-vector-digest {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0.6rem 0;
+}
+
+.ci-vector-digest code {
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.ci-vector-view-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin: 0.65rem 0;
+}
+
+.ci-vector-view-options button {
+  font-size: 0.75rem;
+}
+
+.ci-vector-view-options button[aria-pressed='true'] {
+  background: #34394d;
+}
+
+.ci-vector-evidence button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ci-vector-map {
+  min-width: 0;
+  margin-top: 0.45rem;
+}
+
+.ci-vector-heatmap {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 24rem;
+  background: #212831;
+  border: 1px solid var(--ci-border, #363b49);
+  border-radius: 0.2rem;
+  cursor: crosshair;
+}
+
+.ci-vector-scale {
+  height: 0.45rem;
+  margin-top: 0.45rem;
+  border-radius: 0.25rem;
+  background: linear-gradient(to right, #768ee7, #212831, #f6a56b);
+}
+
+.ci-vector-scale-magnitude {
+  background: linear-gradient(to right, #212831, #6be8c7);
+}
+
+.ci-vector-scale-phase {
+  background: linear-gradient(
+    to right,
+    hsl(0 75% 57%),
+    hsl(90 75% 57%),
+    hsl(180 75% 57%),
+    hsl(270 75% 57%),
+    hsl(360 75% 57%)
+  );
+}
+
+.ci-vector-scale-ticks {
+  display: flex;
+  justify-content: space-between;
+  margin: 0.15rem 0 0.4rem;
+  color: var(--ci-muted, #acb2c0);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ci-vector-coordinate-values dd {
+  font-family: ui-monospace, monospace;
+  font-size: 0.76rem;
+}

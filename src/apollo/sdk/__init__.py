@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections.abc import Mapping
 from typing import Any, Callable, Optional, Tuple
 
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from pydantic import BaseModel
 
 from logos_hermes_sdk import ApiClient as HermesApiClient
@@ -21,6 +23,13 @@ from logos_sophia_sdk.exceptions import ApiException as SophiaApiException
 from apollo.config.settings import HermesConfig, SophiaConfig
 
 CallResult = Tuple[bool, Optional[Any], Optional[str]]
+
+
+def trace_headers(headers: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Copy request headers and inject only the current W3C trace context."""
+    carrier = dict(headers or {})
+    TraceContextTextMapPropagator().inject(carrier)
+    return carrier
 
 
 class ServiceResponse(BaseModel):
