@@ -58,7 +58,7 @@ from apollo.data.models import (
 from logos_hermes_sdk.models.llm_message import LLMMessage
 from logos_hermes_sdk.models.llm_request import LLMRequest
 from logos_events.language import ConversationMessagePage
-from apollo.sdk import trace_headers
+from apollo.sdk import _normalize_base_url, trace_headers
 
 try:
     from logos_config import load_env_file
@@ -796,9 +796,10 @@ async def list_conversation_messages(
     }
     if life_id is not None:
         params["life_id"] = life_id
+    sophia_url = _normalize_base_url(config.host, config.port)
     try:
         response = await app.state.http_client.get(
-            f"http://{config.host}:{config.port}/conversations/messages",
+            f"{sophia_url}/conversations/messages",
             params=params,
             headers=trace_headers({"Authorization": f"Bearer {token}"}),
             timeout=config.timeout,
@@ -1423,7 +1424,7 @@ async def list_media_samples(
         List of media samples with metadata
     """
     config = ApolloConfig.load()
-    sophia_url = f"http://{config.sophia.host}:{config.sophia.port}"
+    sophia_url = _normalize_base_url(config.sophia.host, config.sophia.port)
     sophia_token = config.sophia.api_key or os.getenv("SOPHIA_API_TOKEN")
 
     if not sophia_token:
@@ -1474,7 +1475,7 @@ async def get_media_sample(sample_id: str) -> dict:
         Media sample details with metadata
     """
     config = ApolloConfig.load()
-    sophia_url = f"http://{config.sophia.host}:{config.sophia.port}"
+    sophia_url = _normalize_base_url(config.sophia.host, config.sophia.port)
     sophia_token = config.sophia.api_key or os.getenv("SOPHIA_API_TOKEN")
 
     if not sophia_token:

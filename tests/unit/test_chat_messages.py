@@ -43,11 +43,9 @@ def _page(**updates):
     }
 
 
-def _client(monkeypatch, handler):
+def _client(monkeypatch, handler, *, host="sophia"):
     config = SimpleNamespace(
-        sophia=SimpleNamespace(
-            host="sophia", port=47000, timeout=9, api_key="test-token"
-        )
+        sophia=SimpleNamespace(host=host, port=47000, timeout=9, api_key="test-token")
     )
     monkeypatch.setattr(server.ApolloConfig, "load", lambda: config)
     monkeypatch.setattr(server.app.router, "lifespan_context", _noop_lifespan)
@@ -56,14 +54,20 @@ def _client(monkeypatch, handler):
     return TestClient(server.app)
 
 
-def test_replays_exact_conversation_page(monkeypatch):
+@pytest.mark.parametrize(
+    "host, base_url",
+    [
+        ("sophia", "http://sophia:47000"),
+        ("https://sophia.example/", "https://sophia.example"),
+        ("http://gateway:9000/sophia/", "http://gateway:9000/sophia"),
+    ],
+)
+def test_replays_exact_conversation_page(monkeypatch, host, base_url):
     """Only the configured Sophia owner supplies durable utterance text."""
 
     def upstream(request):
         assert request.method == "GET"
-        assert request.url.host == "sophia"
-        assert request.url.port == 47000
-        assert request.url.path == "/conversations/messages"
+        assert request.url.copy_with(query=None) == f"{base_url}/conversations/messages"
         assert dict(request.url.params) == {
             "life_id": "life-1",
             "conversation_id": "conversation-1",
@@ -73,7 +77,7 @@ def test_replays_exact_conversation_page(monkeypatch):
         assert request.headers["authorization"] == "Bearer test-token"
         return httpx.Response(200, json=_page())
 
-    with _client(monkeypatch, upstream) as client:
+    with _client(monkeypatch, upstream, host=host) as client:
         response = client.get(
             "/api/chat/messages",
             params={
