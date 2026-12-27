@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import ChatPanel from '../components/ChatPanel'
 import {
@@ -611,6 +611,59 @@ it('allows resumed healthy pagination to catch up before the next foreground req
     { role: 'assistant', content: 'afterthought from history' },
     { role: 'user', content: 'new question' },
   ])
+})
+
+it('retries an aborted page from the last accepted cursor and displays each message once', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  rememberConversation({
+    conversationId: 'resumed-conversation',
+    lifeId: 'resumed-life',
+  })
+  const cursors: string[] = []
+  let aborted = false
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    const params = new URL(String(url)).searchParams
+    cursors.push(params.get('after_sequence')!)
+    if (cursors.length === 2) {
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          aborted = true
+          reject(new DOMException('Aborted', 'AbortError'))
+        })
+      })
+    }
+    const first = cursors.length === 1
+    return Response.json({
+      version: 1,
+      life_id: 'resumed-life',
+      conversation_id: 'resumed-conversation',
+      through_sequence: 2,
+      next_sequence: first ? 1 : 2,
+      has_more: first,
+      messages: first
+        ? [replayRow(1, 'user', 'old', 'retained question')]
+        : [replayRow(2, 'assistant', 'old', 'recovered answer')],
+    })
+  })
+
+  const panel = render(<ChatPanel />)
+  await act(async () => vi.advanceTimersByTimeAsync(1))
+  expect(screen.getByText('retained question')).toBeInTheDocument()
+  expect(cursors).toEqual(['0', '1'])
+  await act(async () => vi.advanceTimersByTimeAsync(3000))
+  expect(aborted).toBe(true)
+  expect(
+    screen.getByText('Conversation history unavailable')
+  ).toBeInTheDocument()
+  await act(async () => vi.advanceTimersByTimeAsync(1000))
+  expect(cursors).toEqual(['0', '1', '1'])
+  expect(screen.getAllByText('retained question')).toHaveLength(1)
+  expect(screen.getAllByText('recovered answer')).toHaveLength(1)
+  expect(screen.queryByText('Conversation history unavailable')).toBeNull()
+  panel.unmount()
 })
 
 it('permits a new foreground request when a resumed owner stalls', async () => {
