@@ -1,5 +1,6 @@
 """Exercise the configured, bearer-protected conversation replay proxy."""
 
+import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -139,3 +140,49 @@ def test_unreachable_owner_and_invalid_scope(monkeypatch):
             ).status_code
             == 422
         )
+
+
+@pytest.mark.parametrize(
+    "status, phase, expected",
+    [
+        (200, "warming_up", "warming_up"),
+        (503, "unavailable", "unavailable"),
+        (200, "ready", "ready"),
+        (200, "internal-details", None),
+        (200, None, None),
+    ],
+)
+def test_independent_graph_and_history_status(monkeypatch, status, phase, expected):
+    def upstream(request):
+        assert request.extensions["timeout"]["read"] == server.HISTORY_READ_TIMEOUT
+        headers = {"X-Sophia-Graph-Startup": phase} if phase else {}
+        return httpx.Response(status, headers=headers, json=_page())
+
+    with _client(monkeypatch, upstream) as client:
+        response = client.get("/api/chat/messages?conversation_id=conversation-1")
+    assert response.status_code == status
+    assert response.headers.get("X-Sophia-Graph-Startup") == expected
+    if status == 200:
+        assert response.json() == _page()
+
+
+def test_stalled_poll_is_cancelled_and_recovers_at_identical_cursor(monkeypatch):
+    cursors = []
+    cancelled = []
+
+    async def upstream(request):
+        cursors.append(request.url.params["after_sequence"])
+        if len(cursors) == 1:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.append(True)
+        return httpx.Response(200, json=_page())
+
+    monkeypatch.setattr(server, "HISTORY_READ_TIMEOUT", 0.1)
+    url = "/api/chat/messages?conversation_id=conversation-1&after_sequence=20"
+    with _client(monkeypatch, upstream) as client:
+        assert client.get(url).status_code == 503
+        assert cancelled == [True]
+        assert client.get(url).json() == _page()
+    assert cursors == ["20", "20"]

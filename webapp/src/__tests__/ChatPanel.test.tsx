@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import ChatPanel from '../components/ChatPanel'
 import {
@@ -335,32 +335,36 @@ it('ignores an old conversation poll that finishes after starting a new conversa
     expect(seenConversations.length).toBeGreaterThanOrEqual(2)
   )
   resolveOld!(
-    Response.json({
-      version: 1,
-      life_id: 'life',
-      conversation_id: firstConversation,
-      through_sequence: 1,
-      next_sequence: 1,
-      has_more: false,
-      messages: [
-        {
-          event_id: 'old-event',
-          life_id: 'life',
-          conversation_id: firstConversation,
-          request_id: 'old-request',
-          sequence: 1,
-          role: 'assistant',
-          text: 'stale earlier conversation',
-          occurred_at: '2026-12-23T10:00:00Z',
-          kind: 'foreground',
-        },
-      ],
-    })
+    Response.json(
+      {
+        version: 1,
+        life_id: 'life',
+        conversation_id: firstConversation,
+        through_sequence: 1,
+        next_sequence: 1,
+        has_more: false,
+        messages: [
+          {
+            event_id: 'old-event',
+            life_id: 'life',
+            conversation_id: firstConversation,
+            request_id: 'old-request',
+            sequence: 1,
+            role: 'assistant',
+            text: 'stale earlier conversation',
+            occurred_at: '2026-12-23T10:00:00Z',
+            kind: 'foreground',
+          },
+        ],
+      },
+      { headers: { 'X-Sophia-Graph-Startup': 'unavailable' } }
+    )
   )
   await waitFor(
     () => expect(seenConversations.length).toBeGreaterThanOrEqual(3),
     { timeout: 4000 }
   )
+  expect(screen.queryByText(/Graph enrichment is delayed/)).toBeNull()
   expect(
     screen.queryByText('stale earlier conversation')
   ).not.toBeInTheDocument()
@@ -609,6 +613,59 @@ it('allows resumed healthy pagination to catch up before the next foreground req
   ])
 })
 
+it('retries an aborted page from the last accepted cursor and displays each message once', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  rememberConversation({
+    conversationId: 'resumed-conversation',
+    lifeId: 'resumed-life',
+  })
+  const cursors: string[] = []
+  let aborted = false
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    const params = new URL(String(url)).searchParams
+    cursors.push(params.get('after_sequence')!)
+    if (cursors.length === 2) {
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          aborted = true
+          reject(new DOMException('Aborted', 'AbortError'))
+        })
+      })
+    }
+    const first = cursors.length === 1
+    return Response.json({
+      version: 1,
+      life_id: 'resumed-life',
+      conversation_id: 'resumed-conversation',
+      through_sequence: 2,
+      next_sequence: first ? 1 : 2,
+      has_more: first,
+      messages: first
+        ? [replayRow(1, 'user', 'old', 'retained question')]
+        : [replayRow(2, 'assistant', 'old', 'recovered answer')],
+    })
+  })
+
+  const panel = render(<ChatPanel />)
+  await act(async () => vi.advanceTimersByTimeAsync(1))
+  expect(screen.getByText('retained question')).toBeInTheDocument()
+  expect(cursors).toEqual(['0', '1'])
+  await act(async () => vi.advanceTimersByTimeAsync(3000))
+  expect(aborted).toBe(true)
+  expect(
+    screen.getByText('Conversation history unavailable')
+  ).toBeInTheDocument()
+  await act(async () => vi.advanceTimersByTimeAsync(1000))
+  expect(cursors).toEqual(['0', '1', '1'])
+  expect(screen.getAllByText('retained question')).toHaveLength(1)
+  expect(screen.getAllByText('recovered answer')).toHaveLength(1)
+  expect(screen.queryByText('Conversation history unavailable')).toBeNull()
+  panel.unmount()
+})
+
 it('permits a new foreground request when a resumed owner stalls', async () => {
   rememberConversation({
     conversationId: 'resumed-conversation',
@@ -624,7 +681,11 @@ it('permits a new foreground request when a resumed owner stalls', async () => {
         'new-request'
       )
     }
-    return new Promise<Response>(() => {})
+    return new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener('abort', () =>
+        reject(new Error('aborted'))
+      )
+    })
   })
   render(<ChatPanel />)
   fireEvent.change(screen.getByRole('textbox'), {
@@ -638,4 +699,54 @@ it('permits a new foreground request when a resumed owner stalls', async () => {
   )
   fireEvent.click(screen.getByRole('button', { name: 'Send' }))
   await screen.findByText('available-state reply')
+  await screen.findByText('Conversation history unavailable', undefined, {
+    timeout: 3400,
+  })
+  expect(screen.getByText('available-state reply')).toBeInTheDocument()
+})
+
+it('shows graph startup independently from replay and clears it on recovery', async () => {
+  let phase = 'warming_up'
+  let historyOffline = false
+  vi.mocked(fetch).mockImplementation(async url => {
+    const path = new URL(String(url))
+    const headers = { 'X-Sophia-Graph-Startup': phase }
+    if (historyOffline) return new Response(null, { status: 503, headers })
+    return Response.json(
+      {
+        version: 1,
+        life_id: 'active',
+        conversation_id: path.searchParams.get('conversation_id'),
+        through_sequence: 0,
+        next_sequence: 0,
+        has_more: false,
+        messages: [],
+      },
+      { headers }
+    )
+  })
+  render(<ChatPanel />)
+  await screen.findByText(/Graph enrichment is warming up/)
+  const draft = screen.getByRole('textbox')
+  expect(draft).toBeEnabled()
+  fireEvent.change(draft, { target: { value: 'draft during warmup' } })
+  expect(screen.queryByText('Conversation history unavailable')).toBeNull()
+  phase = 'unavailable'
+  historyOffline = true
+  await screen.findByText(/Graph enrichment is delayed/, undefined, {
+    timeout: 3000,
+  })
+  expect(
+    screen.getByText('Conversation history unavailable')
+  ).toBeInTheDocument()
+  phase = 'ready'
+  historyOffline = false
+  await waitFor(
+    () => expect(screen.queryByText(/Graph enrichment/)).toBeNull(),
+    {
+      timeout: 3000,
+    }
+  )
+  expect(screen.queryByText('Conversation history unavailable')).toBeNull()
+  expect(draft).toHaveValue('draft during warmup')
 })
