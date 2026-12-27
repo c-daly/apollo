@@ -317,7 +317,10 @@ fi
 # Check infra (redundant if called from start_demo but good for standalone)
 if [ "$SKIP_INFRA" = false ] && [[ -f "${DOCKER_COMPOSE_FILE}" ]]; then
     log_info "Ensuring infra containers are up..."
-    docker compose -f "${DOCKER_COMPOSE_FILE}" up -d --wait neo4j milvus-standalone redis >/dev/null 2>&1 \
+    # Sophia drains retained graph proposals when the vector client is ready.
+    docker compose -f "${DOCKER_COMPOSE_FILE}" up -d milvus-standalone >/dev/null 2>&1 \
+        || log_warn "Milvus start failed. Graph processing will wait for recovery."
+    docker compose -f "${DOCKER_COMPOSE_FILE}" up -d --wait neo4j redis >/dev/null 2>&1 \
         || log_warn "Infra bring-up reported a problem (continuing; services may already be running)."
 fi
 

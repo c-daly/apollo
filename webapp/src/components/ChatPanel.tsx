@@ -34,6 +34,7 @@ const CHAT_METADATA = {
 const PERSONA_CONTEXT_LIMIT = 5
 const CONVERSATION_POLL_INTERVAL = 1000
 const HISTORY_CATCHUP_BUDGET = 1500
+const HISTORY_REQUEST_TIMEOUT = 3000
 
 function greeting(): Message {
   return {
@@ -72,6 +73,7 @@ function ChatPanel() {
   const [input, setInput] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [graphNotice, setGraphNotice] = useState<string | null>(null)
   const [historyStatus, setHistoryStatus] = useState<
     'loading' | 'available' | 'unavailable'
   >('loading')
@@ -96,6 +98,7 @@ function ChatPanel() {
     setConversationId(identity.conversationId)
     updateMessages(() => [greeting()])
     setErrorMessage(null)
+    setGraphNotice(null)
     setHistoryStatus('loading')
     setReplayGate(false)
     setIsLoading(false)
@@ -117,7 +120,7 @@ function ChatPanel() {
   }, [])
 
   useEffect(() => {
-    const controller = new AbortController()
+    let controller: AbortController | undefined
     let cursor = 0
     let timer: ReturnType<typeof setTimeout> | undefined
     let replayDeadline: ReturnType<typeof setTimeout> | undefined
@@ -146,6 +149,12 @@ function ChatPanel() {
     const poll = async () => {
       if (!isCurrent()) return
       let more = false
+      const request = new AbortController()
+      controller = request
+      const deadline = setTimeout(
+        () => request.abort(),
+        HISTORY_REQUEST_TIMEOUT
+      )
       try {
         const identity = identityRef.current
         const params = new URLSearchParams({
@@ -156,10 +165,18 @@ function ChatPanel() {
         const response = await fetch(
           `${apolloApiBase}/api/chat/messages?${params}`,
           {
-            signal: controller.signal,
+            signal: request.signal,
           }
         )
         if (!isCurrent()) return
+        const phase = response.headers.get('X-Sophia-Graph-Startup')
+        setGraphNotice(
+          phase === 'warming_up'
+            ? 'Graph enrichment is warming up. You can keep chatting.'
+            : phase === 'unavailable'
+              ? 'Graph enrichment is delayed. Sophia will keep retrying.'
+              : null
+        )
         if (identity.lifeId && response.status === 409) {
           // Sophia returned a conflict for the pinned life. Start with a fresh
           // identity and keep unsent input for the new conversation.
@@ -194,6 +211,7 @@ function ChatPanel() {
       } catch {
         if (isCurrent()) endReplay('unavailable')
       } finally {
+        clearTimeout(deadline)
         if (isCurrent()) {
           timer = setTimeout(
             () => void poll(),
@@ -205,7 +223,7 @@ function ChatPanel() {
     void poll()
     return () => {
       polling = false
-      controller.abort()
+      controller?.abort()
       if (timer !== undefined) clearTimeout(timer)
       if (replayDeadline !== undefined) clearTimeout(replayDeadline)
     }
@@ -444,6 +462,11 @@ function ChatPanel() {
   return (
     <div className="chat-panel">
       <div className="chat-investigation-link">
+        {graphNotice && (
+          <span className="chat-history-status" role="status">
+            {graphNotice}
+          </span>
+        )}
         {historyStatus !== 'available' && (
           <span className="chat-history-status" role="status">
             {historyStatus === 'loading'

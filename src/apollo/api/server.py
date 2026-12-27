@@ -30,6 +30,7 @@ from fastapi import (
     FastAPI,
     HTTPException,
     Query,
+    Response,
     WebSocket,
     WebSocketDisconnect,
     UploadFile,
@@ -485,13 +486,16 @@ if webapp_port := os.getenv("WEBAPP_PORT"):
         f"http://{host}:{webapp_port}" for host in ("localhost", "127.0.0.1", "0.0.0.0")
     )
 
+GRAPH_STARTUP_HEADER = "X-Sophia-Graph-Startup"
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Request-ID", "X-Conversation-ID"],
+    expose_headers=["X-Request-ID", "X-Conversation-ID", GRAPH_STARTUP_HEADER],
 )
 
 
@@ -773,12 +777,17 @@ async def get_graph_snapshot(
             )
 
 
+# The browser can resume a failed read from the last fully accepted page.
+HISTORY_READ_TIMEOUT = 2.0
+
+
 @app.get(
     "/api/chat/messages",
     response_model=ConversationMessagePage,
     operation_id="listConversationMessages",
 )
 async def list_conversation_messages(
+    downstream: Response,
     conversation_id: str = Query(min_length=1, max_length=512, pattern=r"\S"),
     life_id: Optional[str] = Query(None, min_length=1, max_length=512, pattern=r"\S"),
     after_sequence: int = Query(0, ge=0),
@@ -798,11 +807,21 @@ async def list_conversation_messages(
         params["life_id"] = life_id
     sophia_url = _normalize_base_url(config.host, config.port)
     try:
-        response = await app.state.http_client.get(
-            f"{sophia_url}/conversations/messages",
-            params=params,
-            headers=trace_headers({"Authorization": f"Bearer {token}"}),
-            timeout=config.timeout,
+        # httpx timeouts apply to individual network operations. Also bound
+        # the entire poll, including connection pool waits and slow bodies.
+        budget = min(config.timeout, HISTORY_READ_TIMEOUT)
+        async with asyncio.timeout(budget):
+            response = await app.state.http_client.get(
+                f"{sophia_url}/conversations/messages",
+                params=params,
+                headers=trace_headers({"Authorization": f"Bearer {token}"}),
+                timeout=budget,
+            )
+        phase = response.headers.get(GRAPH_STARTUP_HEADER)
+        graph_headers = (
+            {GRAPH_STARTUP_HEADER: phase}
+            if phase in ("warming_up", "unavailable", "ready")
+            else {}
         )
         response.raise_for_status()
     except httpx.HTTPStatusError as exc:
@@ -822,9 +841,11 @@ async def list_conversation_messages(
                 status_code=status, detail="Sophia conversation scope unavailable"
             ) from exc
         raise HTTPException(
-            status_code=503, detail="Sophia conversation feed unavailable"
+            status_code=503,
+            detail="Sophia conversation feed unavailable",
+            headers=graph_headers,
         ) from exc
-    except httpx.RequestError as exc:
+    except (TimeoutError, httpx.RequestError) as exc:
         raise HTTPException(
             status_code=503, detail="Sophia conversation feed unavailable"
         ) from exc
@@ -844,6 +865,7 @@ async def list_conversation_messages(
         raise HTTPException(
             status_code=502, detail="Invalid conversation feed from Sophia"
         ) from exc
+    downstream.headers.update(graph_headers)
     return page
 
 
