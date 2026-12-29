@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import ChatPanel from '../components/ChatPanel'
+import { sophiaClient } from '../lib/sophia-client'
 import {
   rememberConversation,
   mergeConversationPage,
@@ -11,7 +12,7 @@ import {
 
 vi.mock('../lib/sophia-client', () => ({
   sophiaClient: {
-    getPersonaEntries: async () => ({
+    getPersonaEntries: vi.fn(async () => ({
       success: true,
       data: {
         entries: [
@@ -24,13 +25,14 @@ vi.mock('../lib/sophia-client', () => ({
           },
         ],
       },
-    }),
+    })),
   },
 }))
 
 beforeEach(() => {
   sessionStorage.clear()
   vi.mocked(fetch).mockReset()
+  vi.mocked(sophiaClient.getPersonaEntries).mockClear()
   // jsdom has no layout or scrolling.
   if (typeof HTMLElement.prototype.scrollIntoView !== 'function') {
     HTMLElement.prototype.scrollIntoView = vi.fn()
@@ -39,6 +41,7 @@ beforeEach(() => {
     })
   }
   vi.stubEnv('VITE_HERMES_LLM_PROVIDER', 'echo')
+  vi.stubEnv('VITE_HERMES_SYSTEM_PROMPT', '')
   vi.stubEnv('VITE_HERMES_LLM_MODEL', 'test-model')
   vi.stubEnv('VITE_HERMES_LLM_TEMPERATURE', '0.4')
   vi.stubEnv('VITE_HERMES_LLM_MAX_TOKENS', '200')
@@ -115,10 +118,16 @@ it('keeps one conversation across foreground requests even without a Sophia feed
     expect(request.model).toBe('test-model')
     expect(request.temperature).toBe(0.4)
     expect(request.max_tokens).toBe(200)
-    expect(metadata.persona_context_used).toBe(true)
-    expect(metadata.persona_entry_ids).toEqual(['entry-1'])
-    expect(metadata.persona_context_count).toBe(1)
-    expect(request.messages[0].content).toContain('Prior fact')
+    expect(metadata.sophia_voice).toBe(true)
+    expect(metadata.persona_context_used).toBe(false)
+    expect(metadata.persona_entry_ids).toBeUndefined()
+    expect(metadata.persona_context_block).toBeUndefined()
+    expect(request.messages[0].content).toContain(
+      'You are Sophia. Speak in the first person.'
+    )
+    expect(request.messages[0].content).toContain('current state')
+    expect(request.messages[0].content).toContain('uncertainty')
+    expect(request.messages[0].content).not.toContain('Prior fact')
     expect(request.messages[request.messages.length - 1]).toEqual({
       role: 'user',
       content: text,
@@ -126,7 +135,13 @@ it('keeps one conversation across foreground requests even without a Sophia feed
   }
 
   render(<ChatPanel />)
+  expect(screen.getByText('Hello, I’m Sophia.')).toBeInTheDocument()
   await send('first')
+  expect(screen.getByText('🤖 Sophia')).toBeInTheDocument()
+  expect(screen.queryByText('Hello, I’m Sophia.')).not.toBeInTheDocument()
+  expect(requests[0].messages.slice(1)).toEqual([
+    { role: 'user', content: 'first' },
+  ])
   await send('follow-up')
   fireEvent.click(screen.getByRole('button', { name: 'New conversation' }))
   await send('another')
@@ -136,8 +151,9 @@ it('keeps one conversation across foreground requests even without a Sophia feed
   expect(requests[2].metadata.conversation_id).not.toBe(
     requests[0].metadata.conversation_id
   )
+  expect(sophiaClient.getPersonaEntries).not.toHaveBeenCalled()
   expect(requests.map(request => request.metadata.message_count)).toEqual([
-    2, 4, 2,
+    1, 3, 1,
   ])
   expect(requests[1].messages).toContainEqual({
     role: 'assistant',
@@ -147,6 +163,41 @@ it('keeps one conversation across foreground requests even without a Sophia feed
     role: 'assistant',
     content: reply('first'),
   })
+})
+
+it('keeps custom prompt and diary context separate from the default voice', async () => {
+  vi.stubEnv('VITE_HERMES_SYSTEM_PROMPT', 'Only translate.')
+  const requests: {
+    messages: { role: string; content: string }[]
+    metadata: Record<string, unknown>
+  }[] = []
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (!String(url).endsWith('/api/chat/stream')) {
+      return new Response(null, { status: 503 })
+    }
+    const request = JSON.parse(String(init?.body))
+    requests.push(request)
+    return streamReply('Salut', request.metadata.conversation_id, 'custom')
+  })
+  render(<ChatPanel />)
+  expect(screen.getByText('Start a conversation.')).toBeInTheDocument()
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Hi' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+  await screen.findByText('Salut')
+  expect(screen.getByText('🤖 Assistant')).toBeInTheDocument()
+  expect(sophiaClient.getPersonaEntries).toHaveBeenCalledWith({ limit: 5 })
+  const { messages, metadata } = requests[0]
+  expect(messages[0].content).toMatch(/^Only translate\./)
+  expect(messages[0].content).toContain(
+    'diary notes may include demonstrations'
+  )
+  expect(messages[0].content).toMatch(/Prior fact"$/)
+  expect(messages[0].content).not.toContain('You are Sophia')
+  expect(metadata.sophia_voice).toBeUndefined()
+  expect(metadata.persona_context_used).toBe(true)
+  expect(metadata.persona_context_block).toBeUndefined()
+  expect(metadata.persona_entry_ids).toEqual(['entry-1'])
+  expect(metadata.persona_context_count).toBe(1)
 })
 
 it('delivers a durable afterthought during streaming, deduplicates and replays the conversation', async () => {
@@ -475,7 +526,7 @@ it('starts fresh after a pinned life conflicts and keeps an unsent draft', async
   await screen.findByText('reply in the new life')
   expect(requests).toHaveLength(1)
   expect(requests[0].metadata.conversation_id).toBe(conversationId)
-  expect(requests[0].metadata.message_count).toBe(2)
+  expect(requests[0].metadata.message_count).toBe(1)
   expect(requests[0].messages.slice(-1)).toEqual([
     { role: 'user', content: 'keep this draft' },
   ])

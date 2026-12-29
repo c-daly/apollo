@@ -293,6 +293,7 @@ def test_chat_reuses_explicit_conversation_identity(cli_runner, chat_clients, co
         assert request.max_tokens == 300
         assert request.messages[0].content.startswith("Custom instructions")
         assert "Prior fact" in request.messages[0].content
+        assert "sophia_voice" not in request.metadata
         assert request.messages[1].content == prompt
         assert request.metadata["conversation_id"] == "research-session"
         assert request.metadata["session_id"] == "research-session"
@@ -308,8 +309,18 @@ def test_chat_reuses_explicit_conversation_identity(cli_runner, chat_clients, co
 def test_chat_default_invocations_are_isolated(cli_runner, chat_clients):
     hermes, persona, _ = chat_clients
     for _ in range(2):
-        result = cli_runner.invoke(cli, ["chat", "Hello", "--no-persona"])
+        result = cli_runner.invoke(cli, ["chat", "Hello"])
         assert result.exit_code == 0, result.exception
+        assert "Sophia" in result.output
+        request = hermes.llm_generate.call_args.args[0]
+        system, question = request.messages
+        assert system.role == "system"
+        assert system.content.startswith("You are Sophia. Speak in the first person.")
+        assert "current state" in system.content
+        assert "uncertainty" in system.content
+        assert "diary" not in system.content
+        assert question.role == "user"
+        assert question.content == "Hello"
 
     metadata = [call.args[0].metadata for call in hermes.llm_generate.call_args_list]
     assert len(metadata) == 2
@@ -317,9 +328,39 @@ def test_chat_default_invocations_are_isolated(cli_runner, chat_clients):
         assert UUID(item["conversation_id"]).version == 4
         assert item["session_id"] == item["conversation_id"]
         assert item["persona_context_used"] is False
+        assert item["sophia_voice"] is True
     assert metadata[0]["conversation_id"] != metadata[1]["conversation_id"]
     persona.list_entries.assert_not_called()
     persona.create_entry.assert_not_called()
+
+
+def test_chat_explicit_diary_context_is_attributed(cli_runner, chat_clients):
+    hermes, persona, _ = chat_clients
+    persona.list_entries.return_value = ServiceResponse(
+        success=True, data=[{"id": "demo", "content": "I moved the blue block."}]
+    )
+    result = cli_runner.invoke(cli, ["chat", "Hello", "--persona-limit", "2"])
+    assert result.exit_code == 0, result.exception
+    assert persona.list_entries.call_args.kwargs["limit"] == 2
+    request = hermes.llm_generate.call_args.args[0]
+    assert request.metadata["sophia_voice"] is True
+    assert request.metadata["persona_entry_ids"] == ["demo"]
+    system = request.messages[0].content
+    assert system.startswith("You are Sophia.")
+    assert "diary notes may include demonstrations" in system
+    assert system.endswith('I moved the blue block."')
+    assert "persona_context_block" not in request.metadata
+
+
+def test_chat_configured_prompt_and_no_persona(cli_runner, chat_clients, mock_config):
+    hermes, persona, _ = chat_clients
+    mock_config.hermes.system_prompt = "Answer in French."
+    result = cli_runner.invoke(cli, ["chat", "Hello", "--no-persona"])
+    assert result.exit_code == 0, result.exception
+    request = hermes.llm_generate.call_args.args[0]
+    assert request.messages[0].content == "Answer in French."
+    assert "sophia_voice" not in request.metadata
+    persona.list_entries.assert_not_called()
 
 
 @pytest.mark.parametrize("conversation_id", ["", " \t "])

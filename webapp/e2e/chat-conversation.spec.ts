@@ -22,6 +22,7 @@ interface ChatRequest {
     surface: string
     message_count: number
     persona_context_used: boolean
+    sophia_voice: boolean
     hermes_provider_hint?: string
   }
 }
@@ -75,29 +76,17 @@ async function sendTurn(page: Page, apolloUrl: string, prompt: string) {
   const box = page.locator('.chat-input')
   await expect(box).toBeEnabled()
   await box.fill(prompt)
-  const [response, diary] = await Promise.all([
+  const [response] = await Promise.all([
     page.waitForResponse(
       response =>
         new URL(response.url()).pathname === '/api/chat/stream' &&
         response.request().method() === 'POST',
       { timeout: 60_000 }
     ),
-    page.waitForResponse(
-      response =>
-        new URL(response.url()).pathname === '/persona/entries' &&
-        response.request().method() === 'GET',
-      { timeout: 60_000 }
-    ),
     box.press('Enter'),
   ])
   expect(serviceOrigin(response.url())).toBe(serviceOrigin(apolloUrl))
   expect(response.ok()).toBe(true)
-  expect(diary.ok()).toBe(true)
-  const sophiaUrl = process.env.SOPHIA_URL
-  if (!sophiaUrl) throw new Error('SOPHIA_URL is required')
-  expect(serviceOrigin(diary.url())).toBe(serviceOrigin(sophiaUrl))
-  const { entries } = await diary.json()
-  expect(Array.isArray(entries)).toBe(true)
   const sent = response.request().postDataJSON() as ChatRequest
   const { metadata, messages } = sent
   expect(metadata.session_id).toBeTruthy()
@@ -106,7 +95,9 @@ async function sendTurn(page: Page, apolloUrl: string, prompt: string) {
   expect(metadata.message_count).toBe(
     messages.filter(message => message.role !== 'system').length
   )
-  expect(metadata.persona_context_used).toBe(entries.length > 0)
+  expect(metadata.sophia_voice).toBe(true)
+  expect(metadata.persona_context_used).toBe(false)
+  expect(messages[0].content).toContain('You are Sophia.')
   expect(messages[messages.length - 1]).toEqual({
     role: 'user',
     content: prompt,
@@ -213,9 +204,9 @@ test.describe('Connected Apollo chat', () => {
     const seedPrompt = `Maya visited Bristol with Alice and carried a red  notebook. Café 🐦, reference ${id}.`
     const first = await sendTurn(page, apolloUrl, seedPrompt)
     expect(first.reply).toBe(`[echo] ${transcript(first.messages)}`)
-    expect(
-      first.messages.filter(message => message.role !== 'system')
-    ).toHaveLength(2)
+    expect(first.messages.filter(message => message.role !== 'system')).toEqual(
+      [{ role: 'user', content: seedPrompt }]
+    )
     const session = first.metadata.conversation_id
     const warmRequired = process.env.LOGOS_E2E_ML === '1'
     const previous = await waitForContext(session, undefined, !warmRequired)
@@ -280,14 +271,12 @@ test.describe('Connected Apollo chat', () => {
     expect(
       independent.messages.filter(message => message.role !== 'system')
     ).toEqual([
-      firstHistory[0],
       {
         role: 'user',
         content: `An independent conversation about London. Reference ${id}.`,
       },
     ])
-    // Persona context is shared by design. Comparing the exact submitted transcript
-    // excludes any additional cached conversation context from the earlier chat.
+    // Compare the complete transcript to exclude cached context from the earlier chat.
     expect(independent.reply).toBe(`[echo] ${transcript(independent.messages)}`)
     const independentContext = await waitForContext(
       independent.metadata.conversation_id,

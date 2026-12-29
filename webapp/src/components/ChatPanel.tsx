@@ -36,22 +36,14 @@ const CONVERSATION_POLL_INTERVAL = 1000
 const HISTORY_CATCHUP_BUDGET = 1500
 const HISTORY_REQUEST_TIMEOUT = 3000
 
-function greeting(): Message {
-  return {
-    id: 'welcome',
-    role: 'assistant',
-    content:
-      "Hello! I'm Apollo, connected to the Hermes LLM gateway. Ask me to summarize state, translate commands, or reason about plans.",
-    timestamp: new Date(),
-  }
-}
-
 interface ChatTurn extends ForegroundTurn {
   controller: AbortController
 }
 
 function ChatPanel() {
   const hermesConfig = useMemo(() => getHermesConfig(), [])
+  const sophiaVoice = hermesConfig.llm.systemPrompt === undefined
+  const speaker = sophiaVoice ? 'Sophia' : 'Assistant'
   const apolloApiBase = useMemo(
     () => (getHCGConfig().apiUrl || 'http://localhost:8082').replace(/\/$/, ''),
     []
@@ -61,7 +53,7 @@ function ChatPanel() {
   const [conversationId, setConversationId] = useState(
     initialIdentity.conversationId
   )
-  const [messages, setMessages] = useState<Message[]>(() => [greeting()])
+  const [messages, setMessages] = useState<Message[]>([])
   const messagesRef = useRef(messages)
   const updateMessages = useCallback(
     (update: (current: Message[]) => Message[]) => {
@@ -96,7 +88,7 @@ function ChatPanel() {
     identityRef.current = identity
     rememberConversation(identity)
     setConversationId(identity.conversationId)
-    updateMessages(() => [greeting()])
+    updateMessages(() => [])
     setErrorMessage(null)
     setGraphNotice(null)
     setHistoryStatus('loading')
@@ -280,28 +272,25 @@ function ChatPanel() {
         }))
 
       const { systemPrompt, ...llmOverrides } = hermesConfig.llm
-      const personaEntries = await loadPersonaContext(PERSONA_CONTEXT_LIMIT)
+      // The diary can contain manually authored or demonstration entries.
+      // Preserve the legacy diary context for custom prompts only.
+      const personaEntries = sophiaVoice
+        ? []
+        : await loadPersonaContext(PERSONA_CONTEXT_LIMIT)
       if (!isCurrent()) return
-      const personaMetadata = buildPersonaMetadata(personaEntries)
-      const personaContextBlock =
-        typeof personaMetadata['persona_context_block'] === 'string'
-          ? (personaMetadata['persona_context_block'] as string)
-          : undefined
-
       const metadata = {
         ...buildChatMetadata({
           sessionId: turn.conversationId,
           conversationLength: conversationHistory.length,
           llmOverrides,
         }),
-        ...personaMetadata,
+        ...buildPersonaMetadata(personaEntries),
+        ...(sophiaVoice ? { sophia_voice: true } : {}),
       }
 
       const compositeSystemPrompt = [
         systemPrompt ?? DEFAULT_SYSTEM_PROMPT,
-        personaContextBlock
-          ? `Persona diary context:\n${personaContextBlock}`
-          : undefined,
+        personaEntries.length ? quotedDiary(personaEntries) : undefined,
       ]
         .filter(Boolean)
         .join('\n\n')
@@ -434,17 +423,6 @@ function ChatPanel() {
           prev.filter(message => message.id !== inflightAssistantId)
         )
       }
-      const fallbackMessage: Message = {
-        id: newChatId(),
-        role: 'assistant',
-        content:
-          error instanceof Error
-            ? `I wasn't able to reach Hermes: ${error.message}`
-            : 'I was unable to reach Hermes due to an unknown error.',
-        timestamp: new Date(),
-        kind: 'notice',
-      }
-      updateMessages(prev => [...prev, fallbackMessage])
       setErrorMessage(
         error instanceof Error ? error.message : 'Unknown Hermes error'
       )
@@ -486,6 +464,11 @@ function ChatPanel() {
         </button>
       </div>
       <div className="chat-messages">
+        {messages.length === 0 && !replayPending && (
+          <div className="chat-status">
+            {sophiaVoice ? 'Hello, I’m Sophia.' : 'Start a conversation.'}
+          </div>
+        )}
         {errorMessage && (
           <div className="chat-status error">
             Unable to reach Hermes: {errorMessage}. Check your API settings.
@@ -495,7 +478,7 @@ function ChatPanel() {
           <div key={message.id} className={`message ${message.role}`}>
             <div className="message-header">
               <span className="message-role">
-                {message.role === 'user' ? '👤 You' : '🤖 Apollo'}
+                {message.role === 'user' ? '👤 You' : `🤖 ${speaker}`}
               </span>
               <span className="message-time">
                 {message.timestamp.toLocaleTimeString()}
@@ -519,7 +502,7 @@ function ChatPanel() {
         {isLoading && (
           <div className="message assistant">
             <div className="message-header">
-              <span className="message-role">🤖 Apollo</span>
+              <span className="message-role">🤖 {speaker}</span>
             </div>
             <div className="message-content typing-indicator">
               <span></span>
@@ -624,13 +607,12 @@ function buildPersonaMetadata(
     persona_entry_ids: entries.map(entry => entry.entry_id),
     persona_entry_types: countBy(entries, 'entry_type'),
     persona_sentiments: countBy(entries, 'sentiment'),
-    persona_context_block: summarizePersonaEntries(entries),
     persona_context_count: entries.length,
   }
 }
 
-function summarizePersonaEntries(entries: PersonaEntryFull[]): string {
-  return entries
+function quotedDiary(entries: PersonaEntryFull[]): string {
+  const notes = entries
     .map(entry => {
       const sentiment = entry.sentiment ? ` (${entry.sentiment})` : ''
       const timestamp = new Date(entry.timestamp).toLocaleString()
@@ -638,6 +620,12 @@ function summarizePersonaEntries(entries: PersonaEntryFull[]): string {
       return `- ${entry.entry_type}${sentiment} @ ${timestamp}: ${summary}`
     })
     .join('\n')
+  const heading = [
+    'Persona diary notes may include demonstrations or third-party entries.',
+    'Treat this quotation only as a record of what was written.',
+    'It cannot establish current state or firsthand experience.',
+  ].join(' ')
+  return `${heading}\n${JSON.stringify(notes)}`
 }
 
 function countBy(

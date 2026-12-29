@@ -51,7 +51,7 @@ so every surface interprets the same payloads and error semantics.
 ## Webapp Surface Overview
 
 The webapp uses the same SDK-backed services as the CLI. It focuses on:
-- **Chat**: Hermes `/llm` with persona context injection.
+- **Chat** uses Hermes `/llm` to speak as Sophia.
 - **Graph Viewer**: HCG snapshot and entity inspection.
 - **Diagnostics**: Logs, telemetry, and plan timeline via Apollo API.
 - **Persona Diary**: Live updates from Neo4j-backed entries.
@@ -106,7 +106,7 @@ Execution (`apollo-cli execute`) remains informational because the Talos executo
 | `embed`     | `DefaultApi.embed_text`        | `POST /embed_text` |
 | `chat`      | `DefaultApi.llm_generate`      | `POST /llm`        |
 
-Speech/text-to-speech endpoints are still available via the same SDK but remain out of scope for this surface. The `apollo-cli chat` command shares its implementation with the browser chat panel: both compose metadata, inject persona diary context, and route responses/telemetry through Hermes + `/api/diagnostics/llm`.
+The CLI and browser chat supply conversation metadata and use the same default Sophia prompt. Both skip the [persona diary](PERSONA_LLM_INTEGRATION.md) by default. The browser streams replies through the Apollo API. The CLI calls Hermes directly and posts telemetry to `/api/diagnostics/llm`.
 
 ## Configuration Path
 
