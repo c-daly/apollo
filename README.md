@@ -166,7 +166,7 @@ apollo-cli embed "Navigate to the kitchen"
 # Use specific model
 apollo-cli embed "Pick up the red block" --model small-e5
 
-# Chat through Hermes (/llm) with persona context
+# Chat with Sophia through Hermes (/llm)
 apollo-cli chat "Summarize current HCG status and next steps"
 
 # Continue an explicitly named conversation across CLI invocations
@@ -177,7 +177,9 @@ apollo-cli chat "What should I investigate next?" --conversation-id research-ses
 apollo-cli chat "Draft a plan for tidying the lab" --provider openai --model gpt-4o-mini --temperature 0.2
 ```
 
-Both the CLI `chat` command and the Apollo web chat automatically pull the most recent persona-diary entries (default: 5) and prepend them to the Hermes system prompt so responses stay grounded in Sophia's latest beliefs/decisions. Use `--persona-limit` or `--no-persona` to tune that behaviour in the CLI.
+The CLI and web chat ask Hermes to speak as Sophia using the conversation and supplied evidence. The default prompt leaves personality open and asks Hermes to preserve uncertainty. Diary entries can include demonstration data and manually written notes, so Apollo skips the diary by default.
+
+To include quoted diary notes in the CLI, use `--persona-limit 3`. Custom system prompts (`--system`, `hermes.system_prompt`, or `VITE_HERMES_SYSTEM_PROMPT`) retain the previous behavior of including up to five notes. Use `--no-persona` to skip them in the CLI. See [chat and the persona diary](docs/PERSONA_LLM_INTEGRATION.md).
 
 The web chat restores its conversation on reload. Select **New conversation** to start with a separate identity and empty message history. Each CLI invocation starts a new conversation unless `--conversation-id` is supplied. Reuse the same explicit ID to continue a CLI conversation. IDs may be chosen by the caller, with surrounding whitespace removed and empty IDs rejected.
 

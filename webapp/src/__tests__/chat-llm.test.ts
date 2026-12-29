@@ -19,6 +19,7 @@ describe('chat-llm helpers', () => {
 
     expect(request.messages?.length).toBe(3) // system + last two
     expect(request.messages?.[0]?.content).toBe(DEFAULT_SYSTEM_PROMPT)
+    expect(request.metadata?.sophia_voice).toBe(true)
     expect(request.prompt).toBe('plan a route')
   })
 
@@ -38,7 +39,17 @@ describe('chat-llm helpers', () => {
     expect(request.metadata).toEqual({
       surface: 'apollo',
       session_id: 'abc',
+      sophia_voice: true,
     })
+  })
+
+  it('lets an explicit system prompt override the Sophia default', () => {
+    const request = buildHermesRequest(sampleHistory, {
+      systemPrompt: 'Translate into French.',
+      metadata: { sophia_voice: true },
+    })
+    expect(request.messages?.[0]?.content).toBe('Translate into French.')
+    expect(request.metadata?.sophia_voice).toBeUndefined()
   })
 
   it('summarizes Hermes responses with usage notes', () => {

@@ -402,7 +402,7 @@ if (completion.success && completion.data) {
 }
 ```
 
-The same `/llm` endpoint is exposed through the CLI via `apollo-cli chat "..."`. By default the CLI (and the browser chat panel) fetch the five most recent persona-diary entries, fold them into the system prompt, and tag each request with metadata (`persona_entry_ids`, sentiment counts, etc.) so diagnostics can reconstruct the conversation history. Override the provider/model/temperature with `--provider`, `--model`, `--temperature`, `--max-tokens`, or disable persona context with `--no-persona`.
+The CLI uses the same `/llm` endpoint via `apollo-cli chat "..."`. The CLI and browser mark the default prompt with `sophia_voice: true` and skip diary lookup. Custom system prompts omit the marker and retain the five-entry diary lookup. Use `--persona-limit` or `--no-persona` for [CLI diary settings](PERSONA_LLM_INTEGRATION.md). Provider settings can be overridden with `--provider`, `--model`, `--temperature` and `--max-tokens`.
 
 ### Apollo Chat Streaming API
 

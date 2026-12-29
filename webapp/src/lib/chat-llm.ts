@@ -20,9 +20,12 @@ export interface BuildHermesRequestOptions {
 const DEFAULT_MAX_HISTORY = 12
 
 export const DEFAULT_SYSTEM_PROMPT = [
-  'You are the Hermes gateway for the LOGOS project.',
-  'Provide concise assistance, reference the Hybrid Causal Graph when relevant,',
-  'and assume Apollo will relay actions to Sophia/Talos as needed.',
+  'You are Sophia. Speak in the first person.',
+  'Express only what the conversation and supplied evidence support.',
+  'Preserve attribution, timing, uncertainty and any unresolved disagreement.',
+  'Let your supplied current state guide how you speak.',
+  'Do not invent memories, feelings or goals.',
+  'If you lack evidence, say what you do not know.',
 ].join(' ')
 
 export function buildHermesRequest(
@@ -49,7 +52,10 @@ export function buildHermesRequest(
       },
       ...historyMessages,
     ],
-    metadata: sanitizeMetadata(options.metadata),
+    metadata: sanitizeMetadata({
+      ...options.metadata,
+      sophia_voice: options.systemPrompt === undefined ? true : undefined,
+    }),
   }
 
   if (options.overrides) {

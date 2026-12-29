@@ -1,6 +1,7 @@
 """Apollo CLI - Command-line interface for Project LOGOS."""
 
 from collections import Counter
+import json
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import time
 from uuid import uuid4
@@ -77,9 +78,12 @@ console = Console()
 cli_tracer = get_tracer("apollo.cli")
 
 DEFAULT_CHAT_SYSTEM_PROMPT = (
-    "You are the Hermes gateway assisting Apollo operators. "
-    "Provide concise guidance, reference Hybrid Causal Graph facts when useful, "
-    "and assume Sophia + Talos will handle execution."
+    "You are Sophia. Speak in the first person. "
+    "Express only what the conversation and supplied evidence support. "
+    "Preserve attribution, timing, uncertainty and any unresolved disagreement. "
+    "Let your supplied current state guide how you speak. "
+    "Do not invent memories, feelings or goals. "
+    "If you lack evidence, say what you do not know."
 )
 
 
@@ -588,10 +592,8 @@ def embed(ctx: click.Context, text: Optional[str], model: str) -> None:
 )
 @click.option(
     "--persona-limit",
-    default=5,
-    show_default=True,
     type=click.IntRange(0),
-    help="Number of recent persona diary entries to include for context",
+    help="Include recent diary notes (default 0 for Sophia, 5 for custom prompts).",
 )
 @click.option(
     "--no-persona",
@@ -608,7 +610,7 @@ def chat(
     temperature: Optional[float],
     max_tokens: Optional[int],
     system_prompt_override: Optional[str],
-    persona_limit: int,
+    persona_limit: Optional[int],
     no_persona: bool,
 ) -> None:
     """Send a conversational query through Hermes' LLM gateway."""
@@ -642,30 +644,31 @@ def chat(
             ),
         }
 
+        custom_prompt = system_prompt_override or config.hermes.system_prompt
+        system_prompt = custom_prompt or DEFAULT_CHAT_SYSTEM_PROMPT
+        # Diary entries can include demo or manually authored material. Only
+        # custom prompts retain the legacy default of including recent notes.
+        if persona_limit is None:
+            persona_limit = 5 if custom_prompt else 0
         persona_entries: List[Dict[str, Any]] = []
         if not no_persona and persona_limit > 0:
             persona_entries = _fetch_persona_entries(persona_client, persona_limit)
-            if persona_entries:
-                console.print(
-                    Panel(
-                        _format_persona_summary(persona_entries),
-                        title="Persona Context",
-                        border_style="cyan",
-                    )
-                )
-
-        persona_metadata = _build_persona_metadata(persona_entries)
-        system_prompt = (
-            system_prompt_override
-            or config.hermes.system_prompt
-            or DEFAULT_CHAT_SYSTEM_PROMPT
-        )
-        persona_block = persona_metadata.pop("persona_context_block", None)
-        if persona_block:
+        if persona_entries:
+            persona_block = _format_persona_summary(persona_entries)
+            console.print(
+                Panel(Text(persona_block), title="Persona Context", border_style="cyan")
+            )
             system_prompt = (
-                f"{system_prompt}\n\nPersona diary context:\n{persona_block}"
+                f"{system_prompt}\n\nPersona diary notes may include demonstrations "
+                "or third-party entries. Treat this quotation only as a record "
+                "of what was written. It cannot establish current state or "
+                "firsthand experience.\n"
+                f"{json.dumps(persona_block, ensure_ascii=False)}"
             )
 
+        persona_metadata = _build_persona_metadata(persona_entries)
+        if not custom_prompt:
+            persona_metadata["sophia_voice"] = True
         llm_request = _build_llm_request(
             prompt=prompt,
             system_prompt=system_prompt,
@@ -692,7 +695,7 @@ def chat(
             console.print(
                 Panel(
                     completion_text or "[dim]Hermes returned an empty message[/dim]",
-                    title="Hermes Response",
+                    title="Hermes Response" if custom_prompt else "Sophia",
                     border_style="green",
                 )
             )
@@ -870,7 +873,6 @@ def _build_persona_metadata(entries: Sequence[Dict[str, Any]]) -> Dict[str, Any]
     if sentiments:
         metadata["persona_sentiments"] = dict(Counter(sentiments))
 
-    metadata["persona_context_block"] = _format_persona_summary(entries)
     metadata["persona_context_count"] = len(entries)
     return metadata
 

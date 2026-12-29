@@ -88,6 +88,7 @@ def test_chat_stream_emits_chunks_without_creating_persona_observations(
             "conversation_id": "conversation-1",
             "surface": "apollo-webapp.chat-panel",
             "persona_context_used": False,
+            "sophia_voice": True,
             "details": {"source": "test"},
             "discard": "",
         },
