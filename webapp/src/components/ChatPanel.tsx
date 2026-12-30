@@ -175,6 +175,15 @@ function ChatPanel() {
           resetConversation()
           return
         }
+        if (
+          response.status === 503 &&
+          response.headers.get('Retry-After') === '1'
+        ) {
+          // A verified page is still being prepared. Keep the cursor and the
+          // original foreground deadline. The normal poll retries in one second.
+          setHistoryStatus('loading')
+          return
+        }
         if (!response.ok) throw new Error('Conversation history unavailable')
         const page = parseConversationPage(
           await response.json(),

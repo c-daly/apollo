@@ -717,6 +717,56 @@ it('retries an aborted page from the last accepted cursor and displays each mess
   panel.unmount()
 })
 
+it('keeps the accepted prefix and draft while one long message finishes', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  rememberConversation({
+    conversationId: 'resumed-conversation',
+    lifeId: 'resumed-life',
+  })
+  const cursors: string[] = []
+  vi.mocked(fetch).mockImplementation(async url => {
+    const params = new URL(String(url)).searchParams
+    cursors.push(params.get('after_sequence')!)
+    if (cursors.length === 2 || cursors.length === 3) {
+      return new Response(null, {
+        status: 503,
+        headers: { 'Retry-After': '1', 'X-Sophia-Graph-Startup': 'ready' },
+      })
+    }
+    const first = cursors.length === 1
+    return Response.json({
+      version: 1,
+      life_id: 'resumed-life',
+      conversation_id: 'resumed-conversation',
+      through_sequence: 9,
+      next_sequence: first ? 3 : 9,
+      has_more: first,
+      messages: first
+        ? [replayRow(3, 'user', 'old', 'earlier question')]
+        : [replayRow(9, 'assistant', 'old', 'verified reply')],
+    })
+  })
+  const panel = render(<ChatPanel />)
+  await act(async () => vi.advanceTimersByTimeAsync(1))
+  fireEvent.change(screen.getByRole('textbox'), {
+    target: { value: 'my next thought' },
+  })
+  await act(async () => vi.advanceTimersByTimeAsync(1550))
+  expect(screen.getByText('Loading conversation history…')).toBeInTheDocument()
+  expect(screen.queryByText('Conversation history unavailable')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+  await act(async () => vi.advanceTimersByTimeAsync(500))
+  expect(cursors).toEqual(['0', '3', '3', '3'])
+  expect(screen.getAllByText('earlier question')).toHaveLength(1)
+  expect(screen.getAllByText('verified reply')).toHaveLength(1)
+  expect(screen.getByRole('textbox')).toHaveValue('my next thought')
+  expect(screen.queryByText('Loading conversation history…')).toBeNull()
+  panel.unmount()
+})
+
 it('permits a new foreground request when a resumed owner stalls', async () => {
   rememberConversation({
     conversationId: 'resumed-conversation',
