@@ -183,6 +183,13 @@ To include quoted diary notes in the CLI, use `--persona-limit 3`. Custom system
 
 The web chat restores its conversation on reload. Select **New conversation** to start with a separate identity and empty message history. Each CLI invocation starts a new conversation unless `--conversation-id` is supplied. Reuse the same explicit ID to continue a CLI conversation. IDs may be chosen by the caller, with surrounding whitespace removed and empty IDs rejected.
 
+During a reload, **Loading conversation history** means Apollo is waiting
+for verified messages. When Sophia asks for a retry, Apollo keeps the
+messages already displayed and retries the same page after one second.
+The wait for history has a deadline so a slow read cannot indefinitely
+prevent sending a message. A service failure still appears as
+**Conversation history unavailable**. Graph startup has its own status.
+
 ### Hermes LLM Gateway
 
 Hermes defaults to a deterministic `echo` provider so demos work without credentials. To hit a real model:
