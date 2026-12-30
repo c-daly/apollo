@@ -166,6 +166,36 @@ def test_independent_graph_and_history_status(monkeypatch, status, phase, expect
         assert response.json() == _page()
 
 
+@pytest.mark.parametrize(
+    "status,hint,expected",
+    [(503, "1", "1"), (503, "99999", None), (500, "1", None), (200, "1", None)],
+)
+def test_propagates_only_the_bounded_pending_read_hint(
+    monkeypatch, status, hint, expected
+):
+    def upstream(request):
+        return httpx.Response(
+            status,
+            headers={
+                "Retry-After": hint,
+                "X-Sophia-Graph-Startup": "warming_up",
+                "X-Internal": "private",
+            },
+            json=_page(),
+        )
+
+    with _client(monkeypatch, upstream) as client:
+        result = client.get(
+            "/api/chat/messages?conversation_id=conversation-1",
+            headers={"Origin": "http://localhost"},
+        )
+    assert result.status_code == (200 if status == 200 else 503)
+    assert result.headers.get("Retry-After") == expected
+    assert "Retry-After" in result.headers["Access-Control-Expose-Headers"]
+    assert result.headers["X-Sophia-Graph-Startup"] == "warming_up"
+    assert "X-Internal" not in result.headers
+
+
 def test_stalled_poll_is_cancelled_and_recovers_at_identical_cursor(monkeypatch):
     cursors = []
     cancelled = []

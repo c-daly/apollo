@@ -495,7 +495,12 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Request-ID", "X-Conversation-ID", GRAPH_STARTUP_HEADER],
+    expose_headers=[
+        "X-Request-ID",
+        "X-Conversation-ID",
+        GRAPH_STARTUP_HEADER,
+        "Retry-After",
+    ],
 )
 
 
@@ -823,6 +828,10 @@ async def list_conversation_messages(
             if phase in ("warming_up", "unavailable", "ready")
             else {}
         )
+        # Sophia can still be verifying a single long utterance. Preserve its
+        # one-poll retry hint without forwarding arbitrary upstream headers.
+        if response.status_code == 503 and response.headers.get("Retry-After") == "1":
+            graph_headers["Retry-After"] = "1"
         response.raise_for_status()
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code

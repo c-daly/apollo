@@ -122,6 +122,7 @@ function References({
               id={ref.id}
               lifeId={ref.lifeId ?? undefined}
               owner={
+                ref.relation === 'cached_cue' ||
                 ref.relation === 'cached_query' ||
                 ref.relation === 'cached_support'
                   ? 'sophia'
