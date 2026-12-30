@@ -521,6 +521,56 @@ describe('cognitive investigation', () => {
     expect(await within(panel).findByText('queued')).toBeTruthy()
   })
 
+  it('opens a recalled cue outside the loaded turn from Sophia', async () => {
+    const client = ownerClient()
+    const context: InspectionRecord = {
+      ...receipt,
+      producer: 'hermes',
+      outcome: 'prepared',
+      detail: {
+        kind: 'context',
+        disposition: 'prepared',
+        status: 'hit',
+        associationReferences: [
+          { kind: 'experience', id: 'prior-cue', relation: 'cached_cue' },
+        ],
+      },
+    }
+    client.timeline.mockImplementation(async owner => ({
+      records: owner === 'hermes' ? [context] : [],
+      availability: 'available',
+      highWatermark: 2,
+    }))
+    client.event.mockResolvedValue(context)
+    client.eventById.mockResolvedValue({
+      ...receipt,
+      recordId: 'prior-cue',
+      correlation: { ...correlation, eventId: 'prior-cue', requestId: 'req-0' },
+      detail: { kind: 'receipt', status: 'committed' },
+    })
+    mount(
+      client,
+      '/investigate?life_id=life-1&conversation_id=conv-1&request_id=req-1'
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: /context prepared/ })
+    )
+    const panel = screen.getByRole('complementary', {
+      name: 'Selected event evidence',
+    })
+    fireEvent.click(
+      await within(panel).findByRole('button', { name: 'prior-cue' })
+    )
+    await waitFor(() =>
+      expect(client.eventById).toHaveBeenCalledWith(
+        'sophia',
+        'prior-cue',
+        'life-1'
+      )
+    )
+    expect(await within(panel).findByText('req-0')).toBeTruthy()
+  })
+
   it('never fetches a guessed owner for an ambiguous or unqualified missing live link', async () => {
     const client = ownerClient()
     const collision: InspectionRecord = {
