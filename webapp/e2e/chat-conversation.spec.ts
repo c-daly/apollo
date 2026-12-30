@@ -64,6 +64,16 @@ function transcript(messages: ChatMessage[]): string {
     .trim()
 }
 
+function providerContext(turn: { messages: ChatMessage[]; reply: string }) {
+  // The echo provider sees Hermes' system message immediately before the
+  // current question. Verify the rest of the submitted transcript exactly.
+  const prefix = `[echo] ${transcript(turn.messages.slice(0, -1))}\n`
+  const suffix = `\n${transcript(turn.messages.slice(-1))}`
+  expect(turn.reply.startsWith(prefix)).toBe(true)
+  expect(turn.reply.endsWith(suffix)).toBe(true)
+  return turn.reply.slice(prefix.length, -suffix.length)
+}
+
 function serviceOrigin(value: string): string {
   const url = new URL(value)
   const host = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
@@ -133,28 +143,43 @@ async function sendTurn(page: Page, apolloUrl: string, prompt: string) {
   expect(end.request_id).toBe(response.headers()['x-request-id'])
   expect(end.request_id).toBeTruthy()
   expect(end.conversation_id).toBe(metadata.conversation_id)
-  // The conversation owner retains the exact turn asynchronously.
+  // Even one foreground turn can span pages. Force that boundary and keep
+  // both the verified prefix and cursor while the next read is pending.
+  let afterSequence = 0
+  const retained: string[][] = []
   await expect
     .poll(
       async () => {
         const history = await page.request.get(
           `${apolloUrl}/api/chat/messages`,
           {
-            params: { conversation_id: metadata.conversation_id, limit: 100 },
+            params: {
+              conversation_id: metadata.conversation_id,
+              after_sequence: afterSequence,
+              limit: 1,
+            },
           }
         )
-        if (history.status() === 503) return []
+        if (history.status() === 503) {
+          expect(history.headers()['retry-after']).toBe('1')
+          return []
+        }
         expect(history.ok()).toBe(true)
-        const { messages: recorded } = await history.json()
-        return recorded
-          .filter(
-            (event: { request_id: string; kind: string }) =>
-              event.request_id === end.request_id && event.kind === 'foreground'
-          )
-          .map((event: { role: string; text: string }) => [
-            event.role,
-            event.text,
-          ])
+        const result = await history.json()
+        expect(result.next_sequence).toBeGreaterThanOrEqual(afterSequence)
+        if (result.has_more) {
+          expect(result.next_sequence).toBeGreaterThan(afterSequence)
+        }
+        afterSequence = result.next_sequence
+        for (const event of result.messages) {
+          if (
+            event.request_id === end.request_id &&
+            event.kind === 'foreground'
+          ) {
+            retained.push([event.role, event.text])
+          }
+        }
+        return retained
       },
       { timeout: contextTimeout * 1000 }
     )
@@ -203,7 +228,8 @@ test.describe('Connected Apollo chat', () => {
     await page.goto('/')
     const seedPrompt = `Maya visited Bristol with Alice and carried a red  notebook. Café 🐦, reference ${id}.`
     const first = await sendTurn(page, apolloUrl, seedPrompt)
-    expect(first.reply).toBe(`[echo] ${transcript(first.messages)}`)
+    const voice = providerContext(first)
+    expect(voice).toMatch(/^system: Speak as Sophia\.[^\r\n]*$/)
     expect(first.messages.filter(message => message.role !== 'system')).toEqual(
       [{ role: 'user', content: seedPrompt }]
     )
@@ -211,6 +237,13 @@ test.describe('Connected Apollo chat', () => {
     const warmRequired = process.env.LOGOS_E2E_ML === '1'
     const previous = await waitForContext(session, undefined, !warmRequired)
 
+    // Follow up from a fresh page. Only the conversation scope survives
+    // locally, so both messages must come back from Sophia before sending.
+    await page.reload()
+    await expect(page.locator('.chat-messages .message-content')).toHaveText(
+      [seedPrompt, first.reply],
+      { timeout: contextTimeout * 1000 }
+    )
     const followupPrompt = `What was mentioned about Maya? Reference ${id}.`
     const followup = await sendTurn(page, apolloUrl, followupPrompt)
     expect(followup.metadata.conversation_id).toBe(session)
@@ -224,21 +257,17 @@ test.describe('Connected Apollo chat', () => {
       ...firstHistory,
       { role: 'assistant', content: first.reply },
     ])
-    const prefix = `[echo] ${transcript(followup.messages.slice(0, -1))}\n`
-    const suffix = `\n${transcript(followup.messages.slice(-1))}`
-    let injected: string | null = null
+    const injected = providerContext(followup)
     if (previous.items.length) {
-      expect(followup.reply.startsWith(prefix)).toBe(true)
-      expect(followup.reply.endsWith(suffix)).toBe(true)
-      injected = followup.reply.slice(prefix.length, -suffix.length)
       expect(injected).toMatch(
         /^system: (Relevant knowledge from memory:|Recalled prior experiences)/
       )
+      expect(injected.endsWith(voice.slice('system: '.length))).toBe(true)
       expect(
-        previous.items.some(item => item.name && injected?.includes(item.name))
+        previous.items.some(item => item.name && injected.includes(item.name))
       ).toBe(true)
     } else {
-      expect(followup.reply).toBe(`[echo] ${transcript(followup.messages)}`)
+      expect(injected).toBe(voice)
       testInfo.annotations.push({
         type: 'warm-context',
         description:
@@ -251,6 +280,11 @@ test.describe('Connected Apollo chat', () => {
     await page.reload()
     const turns = page.locator('.message.user .message-content')
     await expect(turns).toHaveText([seedPrompt, followupPrompt], {
+      timeout: contextTimeout * 1000,
+    })
+    await expect(
+      page.locator('.message.assistant .message-content')
+    ).toHaveText([first.reply, followup.reply], {
       timeout: contextTimeout * 1000,
     })
     const conversation = page.getByRole('link', {
@@ -277,7 +311,7 @@ test.describe('Connected Apollo chat', () => {
       },
     ])
     // Compare the complete transcript to exclude cached context from the earlier chat.
-    expect(independent.reply).toBe(`[echo] ${transcript(independent.messages)}`)
+    expect(providerContext(independent)).toBe(voice)
     const independentContext = await waitForContext(
       independent.metadata.conversation_id,
       undefined,
