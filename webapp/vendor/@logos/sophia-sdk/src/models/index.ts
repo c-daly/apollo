@@ -26,6 +26,8 @@ export * from './ConversationUtterance';
 export * from './DeliveryDetail';
 export * from './Detail';
 export * from './EvidenceReference';
+export * from './ForecastReport';
+export * from './ForecastReview';
 export * from './GraphDetail';
 export * from './GraphMention';
 export * from './HealthResponse';

@@ -66,6 +66,7 @@ All URIs are relative to *http://localhost:8000*
 | ----- | ------ | ------------ | -------------
 *CognitiveInspectionApi* | [**browseCognitiveScopes**](docs/CognitiveInspectionApi.md#browsecognitivescopes) | **GET** /diagnostics/cognition/browse | Browse retained lives, conversations and requests
 *CognitiveInspectionApi* | [**getCognitiveEvent**](docs/CognitiveInspectionApi.md#getcognitiveevent) | **GET** /diagnostics/cognition/events/{record_id} | Read an observed cognitive stage
+*CognitiveInspectionApi* | [**getCognitiveForecasts**](docs/CognitiveInspectionApi.md#getcognitiveforecasts) | **GET** /diagnostics/cognition/forecasts | Run a read-only forecast report for one Sophia memory life
 *CognitiveInspectionApi* | [**listCognitiveInteractions**](docs/CognitiveInspectionApi.md#listcognitiveinteractions) | **GET** /diagnostics/cognition/interactions | Browse recorded HCG and associative interactions
 *CognitiveInspectionApi* | [**listCognitiveScopes**](docs/CognitiveInspectionApi.md#listcognitivescopes) | **GET** /diagnostics/cognition/scopes | List observed inspection scopes
 *CognitiveInspectionApi* | [**listCognitiveTimeline**](docs/CognitiveInspectionApi.md#listcognitivetimeline) | **GET** /diagnostics/cognition/timeline | Read the cognitive investigation timeline
@@ -108,6 +109,8 @@ All URIs are relative to *http://localhost:8000*
 - [DeliveryDetail](docs/DeliveryDetail.md)
 - [Detail](docs/Detail.md)
 - [EvidenceReference](docs/EvidenceReference.md)
+- [ForecastReport](docs/ForecastReport.md)
+- [ForecastReview](docs/ForecastReview.md)
 - [GraphDetail](docs/GraphDetail.md)
 - [GraphMention](docs/GraphMention.md)
 - [HealthResponse](docs/HealthResponse.md)

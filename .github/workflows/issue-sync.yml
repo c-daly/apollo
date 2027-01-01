@@ -51,6 +51,12 @@ jobs:
                 repo: context.repo.repo,
                 issue_number: issueNum,
               });
+              // The issues API also returns pull requests. A branch number
+              // from a workspace epic can coincide with an unrelated PR.
+              if (issue.data.pull_request) {
+                core.info(`Skipping #${issueNum} because it is a pull request.`);
+                continue;
+              }
               const currentLabels = issue.data.labels.map(l => l.name);
               const nonStatusLabels = currentLabels.filter(l => !statusLabels.includes(l));
 

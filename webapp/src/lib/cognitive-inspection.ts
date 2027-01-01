@@ -9,6 +9,7 @@ import {
 } from '@logos/sophia-sdk'
 import type {
   BaselineRun,
+  GetCognitiveForecastsRequest,
   InspectionBrowsePage,
   InspectionBrowseScope,
   InspectionPage,
@@ -60,6 +61,10 @@ export class CognitiveInspectionClient {
     private readonly sophia: SophiaInspectionApi,
     private readonly hermes: HermesInspectionApi
   ) {}
+
+  forecasts(options: GetCognitiveForecastsRequest) {
+    return this.sophia.getCognitiveForecasts(options)
+  }
 
   scopes(
     kind: 'life' | 'conversation' | 'request',

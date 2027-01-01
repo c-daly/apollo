@@ -2,17 +2,30 @@
 
 React-based web dashboard for Apollo, providing real-time visualization and control of the LOGOS agent.
 
-## Status
+## Forecasts
 
-⏳ **To be implemented in Epoch 3 (Task C4)**
+Open **Forecasts** (`/forecasts`) and choose **Run report**. Sophia runs
+the report only on request. Configure `VITE_SOPHIA_API_URL` and
+`VITE_SOPHIA_API_KEY` for an instance providing the authenticated
+`GET /diagnostics/cognition/forecasts` inspection operation.
 
-The web dashboard will provide:
+Leave **Memory life** empty for Sophia's configured life, select a suggested
+ID or type another ID. Both journal sequence bounds are inclusive. Leave
+them blank for the full life. Reports show up to 5,000 reviews per request.
+Choose a smaller interval if Sophia returns a range error.
 
-- Real-time visualization of agent state
-- HCG graph visualization
-- Plan monitoring and execution tracking
-- Interactive command interface
-- WebSocket-based real-time updates
+After loading, narrow the range or filter by local calendar dates, choice,
+result, estimate source and critic reply. Filtering changes the visible
+rows, accuracy and paired comparisons together. Earlier evidence still
+informs the original forecast. **Reset selection** restores the loaded
+range and clears the filters, even when the entered bounds are invalid.
+Run again to request another life, wider bounds or new reviews.
+
+Accuracy uses only correct and wrong estimates. A dash means no value was
+available. The comparison table uses cases where both sides predicted
+a resolved outcome. The history includes only actions and pursued
+prerequisites with execution feedback. Conversations and graph maintenance
+alone can leave a life with no reportable decisions.
 
 ## Technology Stack
 
