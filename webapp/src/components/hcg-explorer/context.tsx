@@ -46,6 +46,7 @@ const initialState: HCGExplorerState = {
   filterConfig: { ...DEFAULT_FILTER_CONFIG, skeletonOnly: false },
   embeddingConfig: DEFAULT_EMBEDDING_CONFIG,
   selectedNodeId: null,
+  selectedEdgeId: null,
   hoveredNodeId: null,
   isPlaying: false,
   playbackSpeed: 1,
@@ -63,7 +64,7 @@ function explorerReducer(
     case 'SET_VIEW_MODE': {
       // Auto-switch layout when changing view mode
       const layout = action.mode === '3d' ? 'force-3d' : 'dagre'
-      return { ...state, viewMode: action.mode, layout }
+      return { ...state, viewMode: action.mode, layout, selectedEdgeId: null }
     }
 
     case 'SET_LAYOUT':
@@ -82,7 +83,10 @@ function explorerReducer(
       }
 
     case 'SELECT_NODE':
-      return { ...state, selectedNodeId: action.id }
+      return { ...state, selectedNodeId: action.id, selectedEdgeId: null }
+
+    case 'SELECT_EDGE':
+      return { ...state, selectedNodeId: null, selectedEdgeId: action.id }
 
     case 'HOVER_NODE':
       return { ...state, hoveredNodeId: action.id }
@@ -141,6 +145,7 @@ function explorerReducer(
       return {
         ...state,
         dataMode: action.mode,
+        selectedEdgeId: null,
         filterConfig: {
           ...state.filterConfig,
           skeletonOnly: action.mode === 'full',
@@ -171,6 +176,7 @@ function explorerReducer(
         expandedNodeIds: [],
         filterConfig: { ...state.filterConfig, selectedTypeId: null },
         selectedNodeId: null,
+        selectedEdgeId: null,
         hoveredNodeId: null,
       }
 
@@ -189,6 +195,7 @@ interface HCGExplorerContextValue {
   setFilter: (config: Partial<FilterConfig>) => void
   resetFilters: () => void
   selectNode: (id: string | null) => void
+  selectEdge: (id: string | null) => void
   hoverNode: (id: string | null) => void
   setTimelineIndex: (index: number) => void
   togglePlayback: () => void
@@ -221,6 +228,7 @@ export function HCGExplorerProvider({ children }: { children: ReactNode }) {
         dispatch({ type: 'SET_FILTER', config }),
       resetFilters: () => dispatch({ type: 'RESET_FILTERS' }),
       selectNode: (id: string | null) => dispatch({ type: 'SELECT_NODE', id }),
+      selectEdge: (id: string | null) => dispatch({ type: 'SELECT_EDGE', id }),
       hoverNode: (id: string | null) => dispatch({ type: 'HOVER_NODE', id }),
       setTimelineIndex: (index: number) =>
         dispatch({ type: 'SET_TIMELINE_INDEX', index }),

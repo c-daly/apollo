@@ -235,6 +235,21 @@
   margin-right: 4px;
 }
 
+.hcg-edge-details {
+  font-size: 13px;
+}
+
+.hcg-edge-details .hcg-detail-row {
+  align-items: center;
+}
+
+.hcg-edge-relation {
+  margin: 0 0 8px 80px;
+  color: #fbbf24;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 /* Node details panel */
 .hcg-node-details {
   font-size: 13px;

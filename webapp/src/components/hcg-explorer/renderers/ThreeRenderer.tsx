@@ -5,9 +5,10 @@
  * d3-force-3d for force-directed layout simulation.
  */
 
-import { useRef, useState, useEffect, useCallback, memo } from 'react'
+import { useRef, useState, useEffect, useMemo, memo } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { OrbitControls, Text, Line } from '@react-three/drei'
+import { Billboard, OrbitControls, Text, Line, useCursor } from '@react-three/drei'
+import { edgeLanes, edgePath, HEAD_LENGTH } from './edge-path'
 import * as THREE from 'three'
 import {
   forceSimulation,
@@ -32,8 +33,8 @@ import {
 const SHARED_SPHERE_GEO = new THREE.SphereGeometry(5, 16, 16)
 const SHARED_TORUS_GEO = new THREE.TorusGeometry(6, 0.8, 8, 32)
 const SHARED_SELECTION_TORUS_GEO = new THREE.TorusGeometry(8, 0.5, 8, 32)
-const SHARED_MIDPOINT_GEO = new THREE.SphereGeometry(1, 8, 8)
-const SHARED_MIDPOINT_MAT = new THREE.MeshBasicMaterial({ color: '#888888' })
+const SHARED_ARROW_GEO = new THREE.ConeGeometry(2.3, HEAD_LENGTH, 12)
+  .translate(0, -HEAD_LENGTH / 2, 0)
 const SHARED_SELECTION_MAT = new THREE.MeshBasicMaterial({ color: '#ffffff' })
 const TORUS_ROTATION: [number, number, number] = [Math.PI / 2, 0, 0]
 
@@ -90,7 +91,7 @@ const NodeSphere = memo(function NodeSphere({
         ref={meshRef}
         onClick={e => {
           e.stopPropagation()
-          onSelect(node.id)
+          if (e.delta <= 3) onSelect(node.id)
         }}
         onPointerOver={e => {
           e.stopPropagation()
@@ -107,8 +108,9 @@ const NodeSphere = memo(function NodeSphere({
           color={baseColor}
           emissive={isSelected ? baseColor : '#000000'}
           emissiveIntensity={isSelected ? 0.3 : 0}
-          transparent={dimmed}
-          opacity={dimmed ? 0.1 : 1}
+          transparent
+          depthWrite={!dimmed}
+          opacity={dimmed ? 0.12 : 1}
         />
       </mesh>
 
@@ -128,7 +130,8 @@ const NodeSphere = memo(function NodeSphere({
       <Text
         position={[0, 8, 0]}
         fontSize={3}
-        fillOpacity={dimmed ? 0.08 : 1}
+        fillOpacity={dimmed ? 0.1 : 1}
+        outlineOpacity={dimmed ? 0.1 : 1}
         color="#ffffff"
         anchorX="center"
         anchorY="bottom"
@@ -162,49 +165,71 @@ function nodeSpherePropsEqual(
   )
 }
 
-/** Edge line component */
+interface EdgeSelection {
+  selectedEdgeId: string | null
+  onEdgeSelect?: (id: string) => void
+}
+
 interface EdgeLineProps {
   sourcePos: [number, number, number]
   targetPos: [number, number, number]
-  label: string
+  edge: GraphEdge
+  lane: number
   dimmed: boolean
+  selected: boolean
+  onSelect?: (id: string) => void
 }
 
-const EdgeLine = memo(function EdgeLine({ sourcePos, targetPos, label, dimmed }: EdgeLineProps) {
-  // Midpoint anchors both the connector marker and the relation label.
-  const midpoint: [number, number, number] = [
-    (sourcePos[0] + targetPos[0]) / 2,
-    (sourcePos[1] + targetPos[1]) / 2,
-    (sourcePos[2] + targetPos[2]) / 2,
-  ]
+const EdgeLine = memo(function EdgeLine({
+  sourcePos, targetPos, edge, lane, dimmed, selected, onSelect,
+}: EdgeLineProps) {
+  const [hovered, setHovered] = useState(false)
+  useCursor(hovered)
+  const { points, midpoint, tip, rotation } = useMemo(
+    () => edgePath(sourcePos, targetPos, lane),
+    [sourcePos, targetPos, lane]
+  )
+  const muted = dimmed && !hovered && !selected
+  const color = selected ? '#fbbf24' : hovered ? '#67e8f9' : '#94a3b8'
 
   return (
-    <group>
+    <group
+      onClick={e => {
+        e.stopPropagation()
+        if (e.delta <= 3) onSelect?.(edge.id)
+      }}
+      onPointerOver={e => {
+        if (!onSelect) return
+        e.stopPropagation()
+        setHovered(true)
+      }}
+      onPointerOut={() => setHovered(false)}
+    >
       <Line
-        points={[sourcePos, targetPos]}
-        color="#666666"
-        lineWidth={1}
-        opacity={dimmed ? 0.05 : 0.6}
+        points={points}
+        color={color}
+        lineWidth={selected ? 3.5 : hovered ? 2.5 : 1.4}
+        opacity={muted ? 0.08 : 1}
         transparent
       />
-      {/* Connector marker near midpoint (hidden when dimmed) */}
-      {!dimmed && (
-        <mesh position={midpoint} geometry={SHARED_MIDPOINT_GEO} material={SHARED_MIDPOINT_MAT} />
+      <mesh geometry={SHARED_ARROW_GEO} position={tip} quaternion={rotation}>
+        <meshBasicMaterial color={color} transparent depthWrite={!muted} opacity={muted ? 0.1 : 1} />
+      </mesh>
+      {edge.label && !muted && (
+        <Billboard position={midpoint}>
+          <Text
+            position={[0, 3.5, 0]}
+            fontSize={hovered || selected ? 3 : 2.4}
+            color={hovered || selected ? color : '#e2e8f0'}
+            anchorX="center"
+            anchorY="middle"
+            outlineWidth={0.2}
+            outlineColor="#0f172a"
+          >
+            {edge.label}
+          </Text>
+        </Billboard>
       )}
-      {/* Relation label (the edge_type), hidden when dimmed */}
-      {label && !dimmed ? (
-        <Text
-          position={[midpoint[0], midpoint[1] + 3, midpoint[2]]}
-          fontSize={2.2}
-          color="#cbd5e1"
-          anchorX="center"
-          anchorY="middle"
-          outlineWidth={0.15}
-          outlineColor="#000000"
-        >
-          {label}
-        </Text>
-      ) : null}
     </group>
   )
 }, edgeLinePropsEqual)
@@ -216,7 +241,10 @@ const EdgeLine = memo(function EdgeLine({ sourcePos, targetPos, label, dimmed }:
 function edgeLinePropsEqual(prev: EdgeLineProps, next: EdgeLineProps): boolean {
   return (
     prev.dimmed === next.dimmed &&
-    prev.label === next.label &&
+    prev.edge === next.edge &&
+    prev.lane === next.lane &&
+    prev.selected === next.selected &&
+    prev.onSelect === next.onSelect &&
     prev.sourcePos[0] === next.sourcePos[0] &&
     prev.sourcePos[1] === next.sourcePos[1] &&
     prev.sourcePos[2] === next.sourcePos[2] &&
@@ -227,7 +255,7 @@ function edgeLinePropsEqual(prev: EdgeLineProps, next: EdgeLineProps): boolean {
 }
 
 /** Scene content with nodes and edges */
-interface SceneContentProps {
+interface SceneContentProps extends EdgeSelection {
   nodes: GraphNode[]
   edges: GraphEdge[]
   selectedNodeId: string | null
@@ -244,6 +272,8 @@ function SceneContent({
   nodes,
   edges,
   selectedNodeId,
+  selectedEdgeId,
+  onEdgeSelect,
   hoveredNodeId,
   onNodeSelect,
   onNodeHover,
@@ -379,18 +409,7 @@ function SceneContent({
     }
   }, [nodes, edges, layout, densityParams])
 
-  // Handle click on empty space to deselect
-  const handleBackgroundClick = useCallback(() => {
-    onNodeSelect(null)
-  }, [onNodeSelect])
-
-  // Build position lookup for edges
-  const getPosition = useCallback(
-    (id: string): [number, number, number] => {
-      return positions.get(id) || [0, 0, 0]
-    },
-    [positions]
-  )
+  const lanes = useMemo(() => edgeLanes(edges), [edges])
 
   // Derive focus position: the centroid of the focus set (a selected type plus
   // its members, so picking a type frames that subgraph), falling back to the
@@ -421,20 +440,10 @@ function SceneContent({
       {/* Camera controls with focus-on-select */}
       <CameraControls focusPosition={focusPosition} />
 
-      {/* Background click handler */}
-      <mesh
-        position={[0, 0, -500]}
-        onClick={handleBackgroundClick}
-        visible={false}
-      >
-        <planeGeometry args={[2000, 2000]} />
-        <meshBasicMaterial transparent opacity={0} />
-      </mesh>
-
       {/* Edges */}
       {edges.map(edge => {
-        const sourcePos = getPosition(edge.source)
-        const targetPos = getPosition(edge.target)
+        const sourcePos = positions.get(edge.source)
+        const targetPos = positions.get(edge.target)
         if (!sourcePos || !targetPos) return null
 
         return (
@@ -442,13 +451,15 @@ function SceneContent({
             key={edge.id}
             sourcePos={sourcePos}
             targetPos={targetPos}
-            label={edge.label}
-            dimmed={
-              !!highlightedNodeIds &&
-              !(
-                highlightedNodeIds.has(edge.source) &&
-                highlightedNodeIds.has(edge.target)
-              )
+            edge={edge}
+            lane={lanes.get(edge.id) ?? 0}
+            selected={edge.id === selectedEdgeId}
+            onSelect={onEdgeSelect}
+            dimmed={selectedEdgeId !== null
+              ? edge.id !== selectedEdgeId
+              : !!highlightedNodeIds && !(
+                  highlightedNodeIds.has(edge.source) && highlightedNodeIds.has(edge.target)
+                )
             }
           />
         )
@@ -533,6 +544,8 @@ function CameraControls({ focusPosition }: { focusPosition: [number, number, num
 /** Main Three.js renderer component */
 export function ThreeRenderer({
   graph,
+  selectedEdgeId = null,
+  onEdgeSelect,
   selectedNodeId,
   hoveredNodeId,
   onNodeSelect,
@@ -541,10 +554,15 @@ export function ThreeRenderer({
   focusNodeIds,
   layout,
   densityParams = DEFAULT_DENSITY,
-}: RendererProps) {
+}: RendererProps & Partial<EdgeSelection>) {
   return (
     <Canvas
       camera={{ position: [0, 0, 300], fov: 60, near: 1, far: 20000 }}
+      onPointerMissed={() => onNodeSelect(null)}
+      onCreated={({ raycaster }) => {
+        // Widen Line2 picking in screen pixels without thickening the visible shafts.
+        raycaster.params.Line2 = { threshold: 9 }
+      }}
       style={{ width: '100%', height: '100%' }}
     >
       {/* Lighting */}
@@ -556,6 +574,8 @@ export function ThreeRenderer({
       <SceneContent
         nodes={graph.nodes}
         edges={graph.edges}
+        selectedEdgeId={selectedEdgeId}
+        onEdgeSelect={onEdgeSelect}
         selectedNodeId={selectedNodeId}
         hoveredNodeId={hoveredNodeId}
         onNodeSelect={onNodeSelect}

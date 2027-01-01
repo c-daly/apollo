@@ -192,6 +192,7 @@ export interface HCGExplorerState {
 
   // Selection
   selectedNodeId: string | null
+  selectedEdgeId: string | null
   hoveredNodeId: string | null
 
   // Playback
@@ -231,6 +232,7 @@ export type HCGExplorerAction =
   | { type: 'SET_FILTER'; config: Partial<FilterConfig> }
   | { type: 'RESET_FILTERS' }
   | { type: 'SELECT_NODE'; id: string | null }
+  | { type: 'SELECT_EDGE'; id: string | null }
   | { type: 'HOVER_NODE'; id: string | null }
   | { type: 'SET_TIMELINE_INDEX'; index: number }
   | { type: 'TOGGLE_PLAYBACK' }

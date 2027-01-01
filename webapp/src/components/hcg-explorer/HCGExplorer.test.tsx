@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { HCGExplorer } from './HCGExplorer'
 
@@ -9,7 +9,11 @@ const refresh = vi.hoisted(() => ({
   neighborhood: vi.fn(),
 }))
 
-vi.mock('./renderers/ThreeRenderer', () => ({ ThreeRenderer: () => null }))
+vi.mock('./renderers/ThreeRenderer', () => ({
+  ThreeRenderer: ({ onEdgeSelect }: { onEdgeSelect: (id: string) => void }) => (
+    <button onClick={() => onEdgeSelect('link')}>Pick edge</button>
+  ),
+}))
 vi.mock('./renderers/CytoscapeRenderer', () => ({
   CytoscapeRenderer: () => null,
 }))
@@ -44,6 +48,38 @@ vi.mock('../../hooks/useHCG', () => ({
         : undefined,
   }),
 }))
+
+describe('Explorer edge selection', () => {
+  it('inspects the directed relation, follows endpoints and clears hidden edges', () => {
+    render(<HCGExplorer initialNodeId="t" />)
+    const pick = () => fireEvent.click(screen.getByText('Pick edge'))
+    const details = () => screen.queryByRole('region', { name: 'Edge details' })
+
+    pick()
+    expect(details()?.parentElement).toHaveClass('hcg-sidebar--open')
+    const panel = within(details()!)
+    expect(panel.getByText('Source').parentElement).toHaveTextContent(
+      'station clock'
+    )
+    expect(panel.getByText('Target').parentElement).toHaveTextContent('clock')
+    expect(panel.getByText(/IS_A/)).toBeInTheDocument()
+    expect(panel.getByText('link')).toBeInTheDocument()
+    fireEvent.click(panel.getByRole('button', { name: 'station clock' }))
+    expect(details()).toBeNull()
+    expect(screen.getByText('Label').parentElement).toHaveTextContent(
+      'station clock'
+    )
+
+    pick()
+    fireEvent.click(screen.getByRole('button', { name: 'Semantic' }))
+    expect(details()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Both' }))
+    expect(details()).toBeNull()
+    pick()
+    fireEvent.click(screen.getByRole('button', { name: '2D' }))
+    expect(details()).toBeNull()
+  })
+})
 
 describe('Explorer type catalog', () => {
   it('browses types before seeding and keeps global counts for a partial neighborhood', () => {

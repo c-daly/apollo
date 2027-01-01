@@ -149,7 +149,23 @@ type LayoutType =
 - Timeline position
 - Snapshot history buffer
 
+### Browsing types
+
+The Types panel starts with Sophia’s positional catalog. Any node with incoming
+`IS_A` links can be a type, including an entity or concept. Counts include
+immediate subtypes. In the default view selecting a type loads its neighborhood,
+which can contain fewer members than the catalog total. The full graph starts
+with the type hierarchy and retains explicit definitions with no members. Its
+sidebar uses the displayed snapshot, including during timeline playback.
+
 ### ThreeRenderer (3D View)
+
+Each arrow points from the source to the target. Click its shaft, arrowhead
+or label to highlight that relationship and inspect both endpoints, the
+relation, its ID and any available properties. Select either endpoint in
+**Edge details** to inspect that node. Click empty space or **Clear** to
+deselect. Dragging orbits the camera. Connections sharing a pair of nodes
+follow separate paths, and self-links loop back to the same node.
 
 **Technology Stack:**
 - `three` - Core 3D library

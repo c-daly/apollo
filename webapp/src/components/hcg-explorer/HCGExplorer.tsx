@@ -15,6 +15,7 @@ import {
   type HCGGraphSnapshot,
 } from '../../hooks/useHCG'
 import { HCGExplorerProvider, useHCGExplorer } from './context'
+import { EdgeDetails } from './EdgeDetails'
 import { ThreeRenderer } from './renderers/ThreeRenderer'
 import { CytoscapeRenderer } from './renderers/CytoscapeRenderer'
 import {
@@ -133,6 +134,7 @@ function HCGExplorerInner({
     setFilter,
     resetFilters,
     selectNode,
+    selectEdge,
     hoverNode,
     addSnapshot,
     setTimelineIndex,
@@ -153,6 +155,7 @@ function HCGExplorerInner({
     snapshotHistory,
     timelineIndex,
     selectedNodeId,
+    selectedEdgeId,
     hoveredNodeId,
     isPlaying,
     showNodeDetails,
@@ -453,6 +456,21 @@ function HCGExplorerInner({
     if (!selectedNodeId) return null
     return processedGraph.nodes.find(n => n.id === selectedNodeId) || null
   }, [selectedNodeId, processedGraph.nodes])
+
+  // Resolve from the rendered graph so filtering or changing snapshots
+  // cannot leave the inspector pointing at an invisible relationship.
+  const selectedEdge = useMemo(
+    () => selectedEdgeId ? processedGraph.edges.find(e => e.id === selectedEdgeId) : null,
+    [processedGraph.edges, selectedEdgeId]
+  )
+  useEffect(() => {
+    if (selectedEdgeId && !selectedEdge) selectEdge(null)
+  }, [selectedEdgeId, selectedEdge, selectEdge])
+
+  const endpoints = useMemo(
+    () => selectedEdge ? new Set([selectedEdge.source, selectedEdge.target]) : null,
+    [selectedEdge]
+  )
 
   // Highlight-subgraph ids for the current focus. A selected emergent type
   // (Types panel) takes precedence over a clicked node. Threaded to both
@@ -878,12 +896,14 @@ function HCGExplorerInner({
             <ThreeRenderer
               graph={processedGraph}
               selectedNodeId={selectedNodeId}
+              selectedEdgeId={selectedEdgeId}
+              onEdgeSelect={selectEdge}
               hoveredNodeId={hoveredNodeId}
               onNodeSelect={selectNode}
               onNodeHover={hoverNode}
               layout={layout}
-              highlightedNodeIds={highlightedNodeIds}
-              focusNodeIds={focusNodeIds}
+              highlightedNodeIds={endpoints ?? highlightedNodeIds}
+              focusNodeIds={endpoints ?? focusNodeIds}
               densityParams={densityParams}
             />
           )}
@@ -904,7 +924,10 @@ function HCGExplorerInner({
         </div>
 
         {/* Sidebar */}
-        <div className="hcg-sidebar">
+        <div className={`hcg-sidebar${selectedEdge ? ' hcg-sidebar--open' : ''}`}>
+          {selectedEdge && (
+            <EdgeDetails edge={selectedEdge} nodes={processedGraph.nodes} onSelectNode={selectNode} />
+          )}
           {/* View controls (de-hairball): skeleton scope, edge kinds, selection mode. */}
           <div className="hcg-panel">
             <div className="hcg-panel-header">
@@ -1071,7 +1094,7 @@ function HCGExplorerInner({
           </div>
 
           {/* Node Details Panel */}
-          {showNodeDetails && (
+          {showNodeDetails && !selectedEdge && (
             <div className="hcg-panel">
               <div className="hcg-panel-header">
                 <span className="hcg-panel-title">Node Details</span>
