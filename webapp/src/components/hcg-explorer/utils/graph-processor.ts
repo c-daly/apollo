@@ -15,7 +15,7 @@ import type {
   ClusterAssignment,
   NeighborhoodPayload,
 } from '../types'
-import { NODE_COLORS } from '../types'
+import { NEIGHBORHOOD_LIMIT, NODE_COLORS } from '../types'
 
 // ---------------------------------------------------------------------------
 // Lazy-load (seed + expand): mapping a de-reified neighborhood into the
@@ -75,35 +75,58 @@ export function neighborhoodEdgeToCausalEdge(e: {
 }
 
 /**
- * Merge a de-reified neighborhood into an accumulated working-set snapshot,
- * returning a NEW snapshot (pure — never mutates the input). Nodes are deduped
- * by id and edges by id: an incoming node/edge that already exists is dropped
- * (first occurrence wins, so seeded data is stable across re-expansion). The
- * timestamp is refreshed and metadata carries running counts.
+ * A fresh one-hop response replaces the root's incident links. Other branches
+ * of the working set survive. Without a root, only accumulate new records.
  */
 export function mergeNeighborhood(
   current: GraphSnapshot,
-  payload: NeighborhoodPayload
+  payload: NeighborhoodPayload,
+  scope?: { rootId: string; expandedNodeIds: readonly string[] }
 ): GraphSnapshot {
-  // Defensive: tolerate a null/partial working set or a malformed payload
-  // (missing nodes/edges arrays, or entries without an id/uuid) so a bad API
-  // response degrades to "merge what's valid" instead of throwing.
   const nodeById = new Map<string, Entity>()
+  const edgeById = new Map<string, CausalEdge>()
   for (const e of current?.entities ?? []) {
     if (e?.id) nodeById.set(e.id, e)
   }
-  for (const n of payload?.nodes ?? []) {
-    if (n?.uuid && !nodeById.has(n.uuid)) {
-      nodeById.set(n.uuid, neighborhoodNodeToEntity(n))
-    }
-  }
-
-  const edgeById = new Map<string, CausalEdge>()
   for (const e of current?.edges ?? []) {
     if (e?.id) edgeById.set(e.id, e)
   }
+
+  if (scope) {
+    // A failed or incomplete response cannot establish that links disappeared.
+    if (
+      !Array.isArray(payload?.nodes) || !Array.isArray(payload?.edges) ||
+      payload.nodes.some(n => !n?.uuid) || payload.edges.some(e => !e?.id)
+    ) return current
+    const incoming = new Set(payload.nodes.map(n => n.uuid))
+    const expanded = new Set(scope.expandedNodeIds)
+    const dropped = new Set<string>()
+    const capped = incoming.size >= NEIGHBORHOOD_LIMIT
+    for (const [id, edge] of edgeById) {
+      const { source_id: source, target_id: target } = edge
+      if (source !== scope.rootId && target !== scope.rootId) continue
+      const other = source === scope.rootId ? target : source
+      // A capped result can omit the other end of a link learned by
+      // expanding that endpoint independently.
+      if (capped && !incoming.has(other) && expanded.has(other)) continue
+      edgeById.delete(id)
+      if (!incoming.has(other) && !expanded.has(other)) dropped.add(other)
+    }
+    for (const edge of edgeById.values()) {
+      dropped.delete(edge.source_id)
+      dropped.delete(edge.target_id)
+    }
+    for (const id of dropped) nodeById.delete(id)
+    if (!incoming.has(scope.rootId)) nodeById.delete(scope.rootId)
+  }
+
+  for (const n of payload?.nodes ?? []) {
+    if (n?.uuid && (scope || !nodeById.has(n.uuid))) {
+      nodeById.set(n.uuid, neighborhoodNodeToEntity(n))
+    }
+  }
   for (const e of payload?.edges ?? []) {
-    if (e?.id && !edgeById.has(e.id)) {
+    if (e?.id && (scope || !edgeById.has(e.id))) {
       edgeById.set(e.id, neighborhoodEdgeToCausalEdge(e))
     }
   }

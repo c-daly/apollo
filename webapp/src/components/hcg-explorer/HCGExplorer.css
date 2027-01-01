@@ -542,9 +542,19 @@
   margin-bottom: 16px;
 }
 
+.hcg-close-node {
+  display: none;
+}
+
 /* Responsive */
 @media (max-width: 768px) {
+  .hcg-content {
+    position: relative;
+  }
+
   .hcg-sidebar {
+    max-width: 100%;
+    visibility: hidden;
     position: absolute;
     right: 0;
     top: 0;
@@ -555,7 +565,16 @@
   }
 
   .hcg-sidebar--open {
+    visibility: visible;
     transform: translateX(0);
+  }
+
+  .hcg-node-panel {
+    order: -1;
+  }
+
+  .hcg-close-node {
+    display: inline-flex;
   }
 
   .hcg-toolbar {

@@ -158,12 +158,19 @@ which can contain fewer members than the catalog total. The full graph starts
 with the type hierarchy and retains explicit definitions with no members. Its
 sidebar uses the displayed snapshot, including during timeline playback.
 
+In lazy mode **Refresh** reloads the catalog, stats and last expanded one-hop
+neighborhood. It replaces that neighborhood’s records and keeps other branches.
+If the 60-node limit omits a separately expanded endpoint, its link stays
+visible until a response covers it. A failed request leaves the previous view
+intact.
+
 ### ThreeRenderer (3D View)
 
 Each arrow points from the source to the target. Click its shaft, arrowhead
 or label to highlight that relationship and inspect both endpoints, the
 relation, its ID and any available properties. Select either endpoint in
-**Edge details** to inspect that node. Click empty space or **Clear** to
+**Edge details** to inspect that node. On narrow screens, **Close** hides the
+node panel while keeping the selection. Click empty space or **Clear** to
 deselect. Dragging orbits the camera. Connections sharing a pair of nodes
 follow separate paths, and self-links loop back to the same node.
 

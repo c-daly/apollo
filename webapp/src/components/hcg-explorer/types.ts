@@ -336,6 +336,9 @@ export const DEFAULT_EMBEDDING_CONFIG: EmbeddingConfig = {
   targetDimensions: 3,
 }
 
+/** Max nodes requested per one-hop neighborhood in Explorer. */
+export const NEIGHBORHOOD_LIMIT = 60
+
 /** Empty graph snapshot — the lazy-load working set's initial value. */
 export const EMPTY_SNAPSHOT: GraphSnapshot = {
   entities: [],

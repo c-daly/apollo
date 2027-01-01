@@ -35,7 +35,7 @@ import type {
   ProcessedGraph,
   GraphSnapshot,
 } from './types'
-import { NODE_COLORS } from './types'
+import { NEIGHBORHOOD_LIMIT, NODE_COLORS } from './types'
 import { snapshotFingerprint } from './utils/snapshot-fingerprint'
 import {
   DEFAULT_DENSITY,
@@ -217,23 +217,25 @@ function HCGExplorerInner({
     isFetching: isExpanding,
     error: neighborhoodError,
     refetch: refetchNeighborhood,
-  } = useHCGNeighborhood(expandUuid, 1, 60)
+  } = useHCGNeighborhood(expandUuid, 1, NEIGHBORHOOD_LIMIT)
 
-  // Track the last neighborhood we merged so re-renders / refetches of an
-  // identical response don't re-dispatch a merge (the metadata.root + counts
-  // form a stable key for one fetch result).
-  const lastMergedKeyRef = useRef<string | null>(null)
+  // React Query preserves the data reference between renders. Wait for the
+  // active request to settle so cached data cannot undo a newer expansion.
+  const pendingInitialFocus = useRef(initialNodeId)
   useEffect(() => {
-    // Guard the whole metadata block: a malformed response missing `metadata`
-    // must not crash the merge effect (it just skips this render).
-    if (!neighborhood || !neighborhood.metadata || !expandUuid) return
-    const { root, node_count, edge_count } = neighborhood.metadata
-    const key = `${root}:${node_count}:${edge_count}`
-    if (key === lastMergedKeyRef.current) return
-    lastMergedKeyRef.current = key
+    if (!expandUuid || isExpanding || neighborhoodError || !neighborhood) return
+    const { metadata, nodes, edges } = neighborhood
+    if (
+      metadata?.root !== expandUuid ||
+      !Array.isArray(nodes) || !Array.isArray(edges) ||
+      nodes.length !== metadata.node_count || edges.length !== metadata.edge_count
+    ) return
     mergeNeighborhood(neighborhood, expandUuid)
-    if (initialNodeId === expandUuid) selectNode(expandUuid)
-  }, [neighborhood, expandUuid, mergeNeighborhood, initialNodeId, selectNode])
+    if (pendingInitialFocus.current === expandUuid && nodes.some(n => n?.uuid === expandUuid)) {
+      selectNode(expandUuid)
+    }
+    pendingInitialFocus.current = undefined
+  }, [neighborhood, isExpanding, neighborhoodError, expandUuid, mergeNeighborhood, selectNode])
 
   // Point the expand query at `uuid` and allow the next response to merge.
   // If `uuid` is ALREADY the active target, setExpandUuid is a no-op (React
@@ -243,7 +245,6 @@ function HCGExplorerInner({
   // be retried.
   const triggerExpand = useCallback(
     (uuid: string) => {
-      lastMergedKeyRef.current = null
       if (uuid === expandUuid) {
         void refetchNeighborhood()
       } else {
@@ -280,7 +281,7 @@ function HCGExplorerInner({
 
   // Clear the working set back to an empty canvas.
   const handleResetWorkingSet = useCallback(() => {
-    lastMergedKeyRef.current = null
+    pendingInitialFocus.current = undefined
     setExpandUuid(null)
     setSeedQuery('')
     resetWorkingSet()
@@ -456,6 +457,15 @@ function HCGExplorerInner({
     if (!selectedNodeId) return null
     return processedGraph.nodes.find(n => n.id === selectedNodeId) || null
   }, [selectedNodeId, processedGraph.nodes])
+
+  // Open the narrow drawer for direct inspection and endpoint navigation.
+  // Closing the drawer leaves the node selected on the canvas.
+  const [inspectedNodeId, setInspectedNodeId] = useState<string | null>(null)
+  const inspectNode = useCallback((id: string | null) => {
+    selectNode(id)
+    setInspectedNodeId(id)
+  }, [selectNode])
+  const showingNode = selectedNode && selectedNode.id === inspectedNodeId
 
   // Resolve from the rendered graph so filtering or changing snapshots
   // cannot leave the inspector pointing at an invisible relationship.
@@ -831,7 +841,7 @@ function HCGExplorerInner({
               if (fullMode) void refetch()
               else if (expandUuid) triggerExpand(expandUuid)
             }}
-            disabled={isLoading || loadingTypes}
+            disabled={isLoading || loadingTypes || (!fullMode && isExpanding)}
           >
             {isLoading ? 'Loading...' : 'Refresh'}
           </button>
@@ -899,7 +909,7 @@ function HCGExplorerInner({
               selectedEdgeId={selectedEdgeId}
               onEdgeSelect={selectEdge}
               hoveredNodeId={hoveredNodeId}
-              onNodeSelect={selectNode}
+              onNodeSelect={inspectNode}
               onNodeHover={hoverNode}
               layout={layout}
               highlightedNodeIds={endpoints ?? highlightedNodeIds}
@@ -913,7 +923,7 @@ function HCGExplorerInner({
               graph={processedGraph}
               selectedNodeId={selectedNodeId}
               hoveredNodeId={hoveredNodeId}
-              onNodeSelect={selectNode}
+              onNodeSelect={inspectNode}
               onNodeHover={hoverNode}
               layout={layout}
               highlightedNodeIds={highlightedNodeIds}
@@ -924,9 +934,9 @@ function HCGExplorerInner({
         </div>
 
         {/* Sidebar */}
-        <div className={`hcg-sidebar${selectedEdge ? ' hcg-sidebar--open' : ''}`}>
+        <div className={`hcg-sidebar${selectedEdge || showingNode ? ' hcg-sidebar--open' : ''}`}>
           {selectedEdge && (
-            <EdgeDetails edge={selectedEdge} nodes={processedGraph.nodes} onSelectNode={selectNode} />
+            <EdgeDetails edge={selectedEdge} nodes={processedGraph.nodes} onSelectNode={inspectNode} />
           )}
           {/* View controls (de-hairball): skeleton scope, edge kinds, selection mode. */}
           <div className="hcg-panel">
@@ -1095,9 +1105,18 @@ function HCGExplorerInner({
 
           {/* Node Details Panel */}
           {showNodeDetails && !selectedEdge && (
-            <div className="hcg-panel">
+            <div className="hcg-panel hcg-node-panel">
               <div className="hcg-panel-header">
                 <span className="hcg-panel-title">Node Details</span>
+                {showingNode && (
+                  <button
+                    className="hcg-btn hcg-close-node"
+                    aria-label="Close node details"
+                    onClick={() => setInspectedNodeId(null)}
+                  >
+                    Close
+                  </button>
+                )}
               </div>
               <div className="hcg-panel-content">
                 {selectedNode ? (

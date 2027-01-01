@@ -154,19 +154,28 @@ function explorerReducer(
       }
 
     case 'MERGE_NEIGHBORHOOD': {
-      // Merge the fetched neighborhood into the accumulated working set
-      // (pure dedupe by node id / edge id) and mark the expanded root so the
-      // renderers can flag explored nodes. Mode transitions are intentionally
-      // NOT performed here: this reducer never flips dataMode, so seeding while
-      // in 'full' mode can't silently replace the full graph. The component
-      // owns the lazy transition (via SET_DATA_MODE) before dispatching a seed
-      // so the switch is explicit and visible to the user.
-      const workingSet = mergeNeighborhood(state.workingSet, action.neighborhood)
-      const expandedNodeIds =
-        action.rootId && !state.expandedNodeIds.includes(action.rootId)
-          ? [...state.expandedNodeIds, action.rootId]
-          : state.expandedNodeIds
-      return { ...state, workingSet, expandedNodeIds }
+      const { rootId, neighborhood } = action
+      const workingSet = mergeNeighborhood(
+        state.workingSet,
+        neighborhood,
+        rootId ? { rootId, expandedNodeIds: state.expandedNodeIds } : undefined
+      )
+      if (workingSet === state.workingSet) return state
+
+      const expanded = new Set(state.expandedNodeIds)
+      if (rootId) {
+        if (neighborhood.nodes.some(n => n.uuid === rootId)) expanded.add(rootId)
+        else expanded.delete(rootId)
+      }
+      const selectedNodeId = state.selectedNodeId &&
+        workingSet.entities.some(n => n.id === state.selectedNodeId)
+        ? state.selectedNodeId : null
+      return {
+        ...state,
+        workingSet,
+        expandedNodeIds: [...expanded],
+        selectedNodeId: state.dataMode === 'lazy' ? selectedNodeId : state.selectedNodeId,
+      }
     }
 
     case 'RESET_WORKING_SET':
