@@ -85,6 +85,37 @@ describe('deriveTypeSummaries', () => {
     expect(summaries.find(t => t.id === 'type_metal')!.count).toBe(1)
   })
 
+  it('recognizes learned types by incoming IS_A while preserving empty definitions', () => {
+    const snapshot = typedSnapshot()
+    snapshot.entities[0].type = 'concept'
+    snapshot.entities[1].type = 'entity'
+    snapshot.entities.push({
+      id: 'unused', type: 'type_definition', name: 'empty', properties: {}, labels: [],
+    })
+    snapshot.edges.push(edge('e6', 'type_metal', 'type_elem', 'IS_A'))
+
+    expect(deriveTypeSummaries(snapshot)).toEqual([
+      { id: 'type_elem', name: 'chemical element', count: 4 },
+      { id: 'type_metal', name: 'metal', count: 1 },
+      { id: 'unused', name: 'empty', count: 0 },
+    ])
+    const graph = buildGraph(snapshot, 'logical', { ...defaultFilter, skeletonOnly: true })
+    expect(graph.nodes.map(n => n.id).sort()).toEqual(['type_elem', 'type_metal', 'unused'])
+    expect(graph.edges.map(e => e.id)).toEqual(['e6'])
+  })
+
+  it('retains a known type at the edge of a partial neighborhood', () => {
+    const snapshot = typedSnapshot()
+    snapshot.entities[1].type = 'entity'
+    snapshot.edges = [edge('e6', 'type_metal', 'type_elem', 'IS_A')]
+    const graph = buildGraph(
+      snapshot, 'logical', { ...defaultFilter, skeletonOnly: true },
+      null, new Set(['type_elem', 'type_metal'])
+    )
+    expect(graph.nodes.map(n => n.id).sort()).toEqual(['type_elem', 'type_metal'])
+    expect(graph.edges.map(e => e.id)).toEqual(['e6'])
+  })
+
   it('counts membership from IS_A edges, not node.type', () => {
     // oxygen has node.type "concept" but IS_A chemical element -> must count
     const summaries = deriveTypeSummaries(typedSnapshot())

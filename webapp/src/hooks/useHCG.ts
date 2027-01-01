@@ -207,7 +207,9 @@ export function useHCGNeighborhood(
       const response = await sophiaClient.getHCGNeighborhood(uuid, depth, limit)
       return unwrapResponse(response)
     },
-    staleTime: 30000,
+    // Reopening a root must revalidate links that a more recent overlapping
+    // neighborhood may have removed while this query was inactive.
+    staleTime: 0,
     enabled: !!uuid,
   })
 }

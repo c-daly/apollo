@@ -192,6 +192,7 @@ export interface HCGExplorerState {
 
   // Selection
   selectedNodeId: string | null
+  selectedEdgeId: string | null
   hoveredNodeId: string | null
 
   // Playback
@@ -231,6 +232,7 @@ export type HCGExplorerAction =
   | { type: 'SET_FILTER'; config: Partial<FilterConfig> }
   | { type: 'RESET_FILTERS' }
   | { type: 'SELECT_NODE'; id: string | null }
+  | { type: 'SELECT_EDGE'; id: string | null }
   | { type: 'HOVER_NODE'; id: string | null }
   | { type: 'SET_TIMELINE_INDEX'; index: number }
   | { type: 'TOGGLE_PLAYBACK' }
@@ -333,6 +335,9 @@ export const DEFAULT_EMBEDDING_CONFIG: EmbeddingConfig = {
   reducer: 'umap',
   targetDimensions: 3,
 }
+
+/** Max nodes requested per one-hop neighborhood in Explorer. */
+export const NEIGHBORHOOD_LIMIT = 60
 
 /** Empty graph snapshot — the lazy-load working set's initial value. */
 export const EMPTY_SNAPSHOT: GraphSnapshot = {

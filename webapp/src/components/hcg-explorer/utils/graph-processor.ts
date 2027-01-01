@@ -15,7 +15,7 @@ import type {
   ClusterAssignment,
   NeighborhoodPayload,
 } from '../types'
-import { NODE_COLORS } from '../types'
+import { NEIGHBORHOOD_LIMIT, NODE_COLORS } from '../types'
 
 // ---------------------------------------------------------------------------
 // Lazy-load (seed + expand): mapping a de-reified neighborhood into the
@@ -75,35 +75,57 @@ export function neighborhoodEdgeToCausalEdge(e: {
 }
 
 /**
- * Merge a de-reified neighborhood into an accumulated working-set snapshot,
- * returning a NEW snapshot (pure — never mutates the input). Nodes are deduped
- * by id and edges by id: an incoming node/edge that already exists is dropped
- * (first occurrence wins, so seeded data is stable across re-expansion). The
- * timestamp is refreshed and metadata carries running counts.
+ * A fresh one-hop response replaces the root's incident links. Other branches
+ * of the working set survive. Without a root, only accumulate new records.
  */
 export function mergeNeighborhood(
   current: GraphSnapshot,
-  payload: NeighborhoodPayload
+  payload: NeighborhoodPayload,
+  scope?: { rootId: string; expandedNodeIds: readonly string[] }
 ): GraphSnapshot {
-  // Defensive: tolerate a null/partial working set or a malformed payload
-  // (missing nodes/edges arrays, or entries without an id/uuid) so a bad API
-  // response degrades to "merge what's valid" instead of throwing.
   const nodeById = new Map<string, Entity>()
+  const edgeById = new Map<string, CausalEdge>()
   for (const e of current?.entities ?? []) {
     if (e?.id) nodeById.set(e.id, e)
   }
-  for (const n of payload?.nodes ?? []) {
-    if (n?.uuid && !nodeById.has(n.uuid)) {
-      nodeById.set(n.uuid, neighborhoodNodeToEntity(n))
-    }
-  }
-
-  const edgeById = new Map<string, CausalEdge>()
   for (const e of current?.edges ?? []) {
     if (e?.id) edgeById.set(e.id, e)
   }
+
+  if (scope) {
+    // A failed or incomplete response cannot establish that links disappeared.
+    if (
+      !Array.isArray(payload?.nodes) || !Array.isArray(payload?.edges) ||
+      payload.nodes.some(n => !n?.uuid) || payload.edges.some(e => !e?.id)
+    ) return current
+    const incoming = new Set(payload.nodes.map(n => n.uuid))
+    const expanded = new Set(scope.expandedNodeIds)
+    const dropped = new Set<string>()
+    const capped = incoming.size >= NEIGHBORHOOD_LIMIT
+    for (const [id, edge] of edgeById) {
+      const { source_id: source, target_id: target } = edge
+      if (source !== scope.rootId && target !== scope.rootId) continue
+      const other = source === scope.rootId ? target : source
+      // At the limit only links between returned endpoints are authoritative.
+      if (capped && !incoming.has(other)) continue
+      edgeById.delete(id)
+      if (!incoming.has(other) && !expanded.has(other)) dropped.add(other)
+    }
+    for (const edge of edgeById.values()) {
+      dropped.delete(edge.source_id)
+      dropped.delete(edge.target_id)
+    }
+    for (const id of dropped) nodeById.delete(id)
+    if (!incoming.has(scope.rootId)) nodeById.delete(scope.rootId)
+  }
+
+  for (const n of payload?.nodes ?? []) {
+    if (n?.uuid && (scope || !nodeById.has(n.uuid))) {
+      nodeById.set(n.uuid, neighborhoodNodeToEntity(n))
+    }
+  }
   for (const e of payload?.edges ?? []) {
-    if (e?.id && !edgeById.has(e.id)) {
+    if (e?.id && (scope || !edgeById.has(e.id))) {
       edgeById.set(e.id, neighborhoodEdgeToCausalEdge(e))
     }
   }
@@ -213,7 +235,8 @@ export function buildGraph(
   snapshot: GraphSnapshot,
   mode: GraphMode,
   filterConfig: FilterConfig,
-  expandedNodeIds?: Set<string> | null
+  expandedNodeIds?: Set<string> | null,
+  typeIds?: ReadonlySet<string>
 ): ProcessedGraph {
   const transformed =
     mode === 'reified' ? toReifiedSnapshot(snapshot) : toLogicalSnapshot(snapshot)
@@ -230,7 +253,11 @@ export function buildGraph(
   const typeMemberIds = restrict
     ? computeTypeMemberIds(snapshot, filterConfig.selectedTypeId ?? null)
     : null
-  return processGraph(transformed, filterConfig, typeMemberIds, expandedNodeIds)
+  // Resolve positional types before reification rewrites IS_A to FROM/TO.
+  const skeletonIds = filterConfig.skeletonOnly
+    ? typeIds ?? new Set(deriveTypeSummaries(snapshot).map(t => t.id))
+    : undefined
+  return processGraph(transformed, filterConfig, typeMemberIds, expandedNodeIds, skeletonIds)
 }
 
 /** A flat (non-hierarchical) summary of one emergent/ontology type. */
@@ -244,15 +271,8 @@ export interface TypeSummary {
 }
 
 /**
- * Flat list of type-definition entities with their IS_A member counts.
- *
- * Post-NDT a node "type" property holds only its realm (entity, concept,
- * process) plus the literal "type_definition", so emergent type NAMES never
- * appear there. The real type of a node is its IS_A edge to a type-definition
- * node, so membership is read from IS_A edges: the count for a type T is the
- * number of edges with edge_type==="IS_A" and target_id===T.id. Source types
- * are every entity with type==="type_definition" (this intentionally includes
- * realm roots and reserved nodes). Sorted by count descending, then name.
+ * Every IS_A target is a type, including learned nodes whose type field
+ * still names their realm. Keep explicit definitions even with no members.
  */
 export function deriveTypeSummaries(snapshot: GraphSnapshot): TypeSummary[] {
   const counts = new Map<string, number>()
@@ -262,7 +282,7 @@ export function deriveTypeSummaries(snapshot: GraphSnapshot): TypeSummary[] {
     }
   }
   return snapshot.entities
-    .filter(e => e.type === 'type_definition')
+    .filter(e => counts.has(e.id) || e.type === 'type_definition')
     .map(e => ({
       id: e.id,
       name: String(e.name || e.properties?.name || e.id),
@@ -329,7 +349,8 @@ export function processGraph(
   snapshot: GraphSnapshot,
   filterConfig: FilterConfig,
   typeMemberIds?: Set<string> | null,
-  expandedNodeIds?: Set<string> | null
+  expandedNodeIds?: Set<string> | null,
+  typeIds?: ReadonlySet<string>
 ): ProcessedGraph {
   // Convert entities to nodes, marking those the user has expanded so the
   // renderers can flag explored nodes in the lazy-load working set.
@@ -342,13 +363,12 @@ export function processGraph(
   // Convert edges
   let edges = snapshot.edges.map(edgeToGraphEdge)
 
-  // Skeleton-first (de-hairball): restrict to the type-definition skeleton.
-  // Keep only type-definition nodes; the type-to-type IS_A edges survive the
-  // edge-visibility filter below. This is the primary default for taming the
-  // ~3.8k-instance hairball down to the ~214-type IS_A skeleton.
+  // A lazy neighborhood can include a type but omit all its incoming edges.
+  // Use the catalog when available so that boundary nodes remain visible.
   const skeletonOnly = filterConfig.skeletonOnly === true
   if (skeletonOnly) {
-    nodes = nodes.filter(n => n.type === 'type_definition')
+    const ids = typeIds ?? new Set(deriveTypeSummaries(snapshot).map(t => t.id))
+    nodes = nodes.filter(n => ids.has(n.id))
   }
 
   // Apply filters

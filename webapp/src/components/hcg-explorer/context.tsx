@@ -42,9 +42,11 @@ const initialState: HCGExplorerState = {
   currentSnapshot: null,
   snapshotHistory: [],
   timelineIndex: -1,
-  filterConfig: DEFAULT_FILTER_CONFIG,
+  // Small neighborhoods should show individual members on first load.
+  filterConfig: { ...DEFAULT_FILTER_CONFIG, skeletonOnly: false },
   embeddingConfig: DEFAULT_EMBEDDING_CONFIG,
   selectedNodeId: null,
+  selectedEdgeId: null,
   hoveredNodeId: null,
   isPlaying: false,
   playbackSpeed: 1,
@@ -62,7 +64,7 @@ function explorerReducer(
     case 'SET_VIEW_MODE': {
       // Auto-switch layout when changing view mode
       const layout = action.mode === '3d' ? 'force-3d' : 'dagre'
-      return { ...state, viewMode: action.mode, layout }
+      return { ...state, viewMode: action.mode, layout, selectedEdgeId: null }
     }
 
     case 'SET_LAYOUT':
@@ -75,10 +77,16 @@ function explorerReducer(
       }
 
     case 'RESET_FILTERS':
-      return { ...state, filterConfig: DEFAULT_FILTER_CONFIG }
+      return {
+        ...state,
+        filterConfig: { ...DEFAULT_FILTER_CONFIG, skeletonOnly: state.dataMode === 'full' },
+      }
 
     case 'SELECT_NODE':
-      return { ...state, selectedNodeId: action.id }
+      return { ...state, selectedNodeId: action.id, selectedEdgeId: null }
+
+    case 'SELECT_EDGE':
+      return { ...state, selectedNodeId: null, selectedEdgeId: action.id }
 
     case 'HOVER_NODE':
       return { ...state, hoveredNodeId: action.id }
@@ -133,22 +141,41 @@ function explorerReducer(
       return { ...state, showClusterLegend: !state.showClusterLegend }
 
     case 'SET_DATA_MODE':
-      return { ...state, dataMode: action.mode }
+      if (action.mode === state.dataMode) return state
+      return {
+        ...state,
+        dataMode: action.mode,
+        selectedEdgeId: null,
+        filterConfig: {
+          ...state.filterConfig,
+          skeletonOnly: action.mode === 'full',
+          selectedTypeId: null,
+        },
+      }
 
     case 'MERGE_NEIGHBORHOOD': {
-      // Merge the fetched neighborhood into the accumulated working set
-      // (pure dedupe by node id / edge id) and mark the expanded root so the
-      // renderers can flag explored nodes. Mode transitions are intentionally
-      // NOT performed here: this reducer never flips dataMode, so seeding while
-      // in 'full' mode can't silently replace the full graph. The component
-      // owns the lazy transition (via SET_DATA_MODE) before dispatching a seed
-      // so the switch is explicit and visible to the user.
-      const workingSet = mergeNeighborhood(state.workingSet, action.neighborhood)
-      const expandedNodeIds =
-        action.rootId && !state.expandedNodeIds.includes(action.rootId)
-          ? [...state.expandedNodeIds, action.rootId]
-          : state.expandedNodeIds
-      return { ...state, workingSet, expandedNodeIds }
+      const { rootId, neighborhood } = action
+      const workingSet = mergeNeighborhood(
+        state.workingSet,
+        neighborhood,
+        rootId ? { rootId, expandedNodeIds: state.expandedNodeIds } : undefined
+      )
+      if (workingSet === state.workingSet) return state
+
+      const expanded = new Set(state.expandedNodeIds)
+      if (rootId) {
+        if (neighborhood.nodes.some(n => n.uuid === rootId)) expanded.add(rootId)
+        else expanded.delete(rootId)
+      }
+      const selectedNodeId = state.selectedNodeId &&
+        workingSet.entities.some(n => n.id === state.selectedNodeId)
+        ? state.selectedNodeId : null
+      return {
+        ...state,
+        workingSet,
+        expandedNodeIds: [...expanded],
+        selectedNodeId: state.dataMode === 'lazy' ? selectedNodeId : state.selectedNodeId,
+      }
     }
 
     case 'RESET_WORKING_SET':
@@ -156,7 +183,9 @@ function explorerReducer(
         ...state,
         workingSet: EMPTY_SNAPSHOT,
         expandedNodeIds: [],
+        filterConfig: { ...state.filterConfig, selectedTypeId: null },
         selectedNodeId: null,
+        selectedEdgeId: null,
         hoveredNodeId: null,
       }
 
@@ -175,6 +204,7 @@ interface HCGExplorerContextValue {
   setFilter: (config: Partial<FilterConfig>) => void
   resetFilters: () => void
   selectNode: (id: string | null) => void
+  selectEdge: (id: string | null) => void
   hoverNode: (id: string | null) => void
   setTimelineIndex: (index: number) => void
   togglePlayback: () => void
@@ -207,6 +237,7 @@ export function HCGExplorerProvider({ children }: { children: ReactNode }) {
         dispatch({ type: 'SET_FILTER', config }),
       resetFilters: () => dispatch({ type: 'RESET_FILTERS' }),
       selectNode: (id: string | null) => dispatch({ type: 'SELECT_NODE', id }),
+      selectEdge: (id: string | null) => dispatch({ type: 'SELECT_EDGE', id }),
       hoverNode: (id: string | null) => dispatch({ type: 'HOVER_NODE', id }),
       setTimelineIndex: (index: number) =>
         dispatch({ type: 'SET_TIMELINE_INDEX', index }),
