@@ -242,6 +242,15 @@ any missing Foundry ontology structure using Sophia's installed dependencies.
 Startup stops if that hierarchy cannot be verified. Existing content stays in
 place. Items ingested without a parent need separate membership repair.
 
+To check the launcher's hierarchy query, run
+`pytest tests/integration/test_isolated_ontology.py --no-cov` with the
+Foundry package installed. Set `APOLLO_ONTOLOGY_TEST_URI`,
+`APOLLO_ONTOLOGY_TEST_USER`, `APOLLO_ONTOLOGY_TEST_PASSWORD` and
+`APOLLO_ONTOLOGY_TEST_MARKER` for a disposable Neo4j database containing
+an `ApolloOntologyTestMarker` node with a matching `id`. The test seeds
+the structural types, removes one parent link inside a transaction and
+checks the hierarchy again after rollback.
+
 ### Shared SDK Clients
 
 Apollo CLI now depends exclusively on the generated Python SDKs that live in the [`logos`](https://github.com/c-daly/logos) repository:
