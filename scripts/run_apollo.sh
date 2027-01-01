@@ -40,7 +40,7 @@ if [ "$PREINSTALLED" = true ] && [ "$SKIP_INFRA" = true ]; then
         log_error "--seed cannot be used with --preinstalled --skip-infra."
         exit 1
     fi
-    for setting in APOLLO_RUNTIME_DIR NEO4J_URI REDIS_HOST REDIS_PORT MILVUS_HOST MILVUS_PORT; do
+    for setting in APOLLO_RUNTIME_DIR NEO4J_URI NEO4J_PASSWORD REDIS_HOST REDIS_PORT MILVUS_HOST MILVUS_PORT; do
         if [[ -z "${!setting:-}" ]]; then
             log_error "--preinstalled --skip-infra requires ${setting} to be set."
             exit 1
@@ -117,6 +117,12 @@ start_sophia() {
         cd "${SOPHIA_ROOT}"
         if [ "$PREINSTALLED" = true ]; then
             runner=("${SOPHIA_ROOT}/.venv/bin/python" -m uvicorn)
+            if [ "$ISOLATED" = true ]; then
+                # The proposal consumer resolves realm roots on first ingestion.
+                # Use Sophia's installed Foundry version and its store settings.
+                log_info "Checking the isolated graph ontology..."
+                "${SOPHIA_ROOT}/.venv/bin/python" "${PROJECT_ROOT}/scripts/ensure_isolated_ontology.py"
+            fi
         else
             poetry install --sync -E otel
         fi
