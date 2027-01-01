@@ -106,9 +106,8 @@ export function mergeNeighborhood(
       const { source_id: source, target_id: target } = edge
       if (source !== scope.rootId && target !== scope.rootId) continue
       const other = source === scope.rootId ? target : source
-      // A capped result can omit the other end of a link learned by
-      // expanding that endpoint independently.
-      if (capped && !incoming.has(other) && expanded.has(other)) continue
+      // At the limit only links between returned endpoints are authoritative.
+      if (capped && !incoming.has(other)) continue
       edgeById.delete(id)
       if (!incoming.has(other) && !expanded.has(other)) dropped.add(other)
     }

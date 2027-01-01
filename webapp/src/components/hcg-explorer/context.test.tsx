@@ -109,7 +109,7 @@ describe('HCGExplorer context — lazy-load reducer', () => {
     expect(expandedNodeIds).toEqual(['b', 'a'])
   })
 
-  it('keeps independently expanded links beyond the node limit until an uncapped response removes them', () => {
+  it('retains omitted members at the limit and reconciles covered endpoints', () => {
     const { result } = renderHook(() => useHCGExplorer(), { wrapper })
     const node = (uuid: string) => ({ uuid, name: uuid, type: 'entity', properties: {} })
     const edge = (id: string) => ({ id, source: id, target: 'root', relation: 'IS_A' })
@@ -118,13 +118,27 @@ describe('HCGExplorer context — lazy-load reducer', () => {
       result.current.mergeNeighborhood(
         neighborhood([node('branch'), node('root')], [edge('branch')]), 'branch'
       )
+      // Only branch and root have been expanded. Member is an ordinary leaf.
+      result.current.mergeNeighborhood(
+        neighborhood(
+          [node('root'), node('branch'), node('member'), node('0')],
+          [edge('branch'), edge('member'), edge('0'), { ...edge('0'), id: 'old-link' }]
+        ), 'root'
+      )
       result.current.mergeNeighborhood(
         neighborhood([node('root'), ...others.map(node)], others.map(edge)), 'root'
       )
     })
-    expect(result.current.state.workingSet.edges).toContainEqual(
-      expect.objectContaining({ id: 'branch' })
-    )
+    const capped = result.current.state.workingSet
+    expect(capped.entities.map(n => n.id)).toContain('member')
+    expect(capped.edges.map(e => e.id).sort()).toEqual(['branch', 'member', ...others].sort())
+
+    // An uncapped response establishes that the omitted links really are gone.
+    act(() => {
+      result.current.mergeNeighborhood(neighborhood([node('root')], []), 'root')
+    })
+    expect(result.current.state.workingSet.edges).toHaveLength(0)
+    expect(result.current.state.workingSet.entities.map(n => n.id).sort()).toEqual(['branch', 'root'])
     act(() => {
       result.current.selectNode('root')
       result.current.mergeNeighborhood(neighborhood([], []), 'root')

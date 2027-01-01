@@ -160,9 +160,9 @@ sidebar uses the displayed snapshot, including during timeline playback.
 
 In lazy mode **Refresh** reloads the catalog, stats and last expanded one-hop
 neighborhood. It replaces that neighborhood’s records and keeps other branches.
-If the 60-node limit omits a separately expanded endpoint, its link stays
-visible until a response covers it. A failed request leaves the previous view
-intact.
+At the 60-node limit, links to omitted endpoints stay visible until a response
+includes those endpoints or returns the complete neighborhood. A failed
+request leaves the previous view intact.
 
 ### ThreeRenderer (3D View)
 
