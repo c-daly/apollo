@@ -72,6 +72,9 @@ function convertSnapshot(hcg: HCGGraphSnapshot): GraphSnapshot {
   }
 }
 
+// Maximum page supported by Sophia's /hcg/types endpoint.
+const TYPE_LIMIT = 2000
+
 /** Available layouts for each view mode */
 const LAYOUTS_2D: LayoutType[] = ['dagre', 'fcose', 'circle', 'concentric', 'breadthfirst', 'hierarchical']
 const LAYOUTS_3D: LayoutType[] = ['force-3d', 'semantic']
@@ -184,10 +187,15 @@ function HCGExplorerInner({
 
   // Headline stats for the header (total nodes + typing coverage). Graceful:
   // an error just leaves the header counts blank, it never blocks the canvas.
-  const { data: stats } = useHCGStats()
+  const { data: stats, refetch: refreshStats } = useHCGStats()
 
-  // Positional type layer for entry chips.
-  const { data: typeLayer } = useHCGTypes(40)
+  // The sidebar can browse the type catalog before a neighborhood is loaded.
+  const {
+    data: typeLayer,
+    isLoading: loadingTypes,
+    error: typeError,
+    refetch: refreshTypes,
+  } = useHCGTypes(TYPE_LIMIT)
 
   // Seed search box. The enabled-guard in useHCGSearch doubles as a debounce:
   // an empty box issues no request.
@@ -250,9 +258,10 @@ function HCGExplorerInner({
   const handleSeed = useCallback(
     (uuid: string) => {
       setDataMode('lazy')
+      setFilter({ selectedTypeId: null })
       triggerExpand(uuid)
     },
-    [setDataMode, triggerExpand]
+    [setDataMode, setFilter, triggerExpand]
   )
 
   // Expand the currently selected node on demand. Only reachable from the
@@ -338,6 +347,19 @@ function HCGExplorerInner({
   const activeSnapshot: GraphSnapshot | null = fullMode ? currentSnapshot : workingSet
   const hasGraph = !!activeSnapshot && activeSnapshot.entities.length > 0
 
+  // A working set contains only the neighborhoods explored so far. Prefer
+  // global counts there, but never mix live types into historical snapshots.
+  const typeSummaries = useMemo<TypeSummary[]>(() => {
+    const local = activeSnapshot ? deriveTypeSummaries(activeSnapshot) : []
+    if (fullMode || !typeLayer?.length) return local
+    const types = new Map(local.map(t => [t.id, t]))
+    for (const t of typeLayer) {
+      types.set(t.uuid, { id: t.uuid, name: t.name || t.uuid, count: t.member_count })
+    }
+    return [...types.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+  }, [activeSnapshot, fullMode, typeLayer])
+  const typeIds = useMemo(() => new Set(typeSummaries.map(t => t.id)), [typeSummaries])
+
   // Process graph data for rendering. The chosen view (logical vs reified) is
   // applied by buildGraph; see graph-processor for the two transforms. Expanded
   // node ids are threaded so explored nodes are marked in lazy mode.
@@ -349,8 +371,8 @@ function HCGExplorerInner({
     if (!activeSnapshot) {
       return { nodes: [], edges: [], clusters: [] }
     }
-    return buildGraph(activeSnapshot, graphMode, filterConfig, expandedIdSet)
-  }, [activeSnapshot, filterConfig, graphMode, expandedIdSet])
+    return buildGraph(activeSnapshot, graphMode, filterConfig, expandedIdSet, typeIds)
+  }, [activeSnapshot, filterConfig, graphMode, expandedIdSet, typeIds])
 
   // Derive entity types from the rendered graph, ordered by known types first.
   const entityTypes = useMemo<string[]>(() => {
@@ -376,13 +398,6 @@ function HCGExplorerInner({
     return ordered
   }, [activeSnapshot, graphMode])
 
-  // Flat, IS_A-driven type list for the Types panel. Counts come from IS_A
-  // edges (deriveTypeSummaries), independent of the realm-based entityTypes.
-  const typeSummaries = useMemo<TypeSummary[]>(
-    () => (activeSnapshot ? deriveTypeSummaries(activeSnapshot) : []),
-    [activeSnapshot]
-  )
-
   // Local text filter for the Types list (filters the rows, not the graph).
   const [typeSearch, setTypeSearch] = useState('')
 
@@ -395,16 +410,20 @@ function HCGExplorerInner({
   // Single-select an emergent type (click the active row again to clear it).
   const handleTypeSelect = useCallback(
     (id: string) => {
-      setFilter({
-        selectedTypeId: filterConfig.selectedTypeId === id ? null : id,
-      })
+      const selectedTypeId = filterConfig.selectedTypeId === id ? null : id
+      setFilter({ selectedTypeId })
+      selectNode(selectedTypeId)
+      if (!fullMode && selectedTypeId && !expandedIdSet.has(id)) {
+        triggerExpand(id)
+      }
     },
-    [filterConfig.selectedTypeId, setFilter]
+    [filterConfig.selectedTypeId, setFilter, selectNode, fullMode, expandedIdSet, triggerExpand]
   )
 
   const handleTypeClear = useCallback(() => {
     setFilter({ selectedTypeId: null })
-  }, [setFilter])
+    selectNode(null)
+  }, [setFilter, selectNode])
 
   // Drop a stale type selection when the active snapshot no longer contains the
   // selected type-definition node (e.g. navigating the timeline to a snapshot
@@ -565,9 +584,13 @@ function HCGExplorerInner({
                 {(stats.content_classified ?? 0).toLocaleString()}/
                 {(stats.content_nodes ?? 0).toLocaleString()} typed
               </span>
-              <span className="hcg-stat" title="Type-definition nodes">
-                {stats.type_definitions ?? 0} types
-              </span>
+              {typeLayer ? (
+                <span className="hcg-stat" title="Types with incoming IS_A links">
+                  {typeLayer.length}{typeLayer.length === TYPE_LIMIT ? '+' : ''} populated {typeLayer.length === 1 ? 'type' : 'types'}
+                </span>
+              ) : (
+                <span className="hcg-stat">{stats.type_definitions ?? 0} definitions</span>
+              )}
             </>
           ) : (
             <span className="hcg-stat hcg-stat--muted">graph stats unavailable</span>
@@ -784,8 +807,13 @@ function HCGExplorerInner({
         <div className="hcg-toolbar-group">
           <button
             className="hcg-btn"
-            onClick={() => refetch()}
-            disabled={isLoading}
+            onClick={() => {
+              void refreshStats()
+              void refreshTypes()
+              if (fullMode) void refetch()
+              else if (expandUuid) triggerExpand(expandUuid)
+            }}
+            disabled={isLoading || loadingTypes}
           >
             {isLoading ? 'Loading...' : 'Refresh'}
           </button>
@@ -886,7 +914,7 @@ function HCGExplorerInner({
               <button
                 className={`hcg-btn ${filterConfig.skeletonOnly ? 'hcg-btn--active' : ''}`}
                 onClick={() => setFilter({ skeletonOnly: !filterConfig.skeletonOnly })}
-                title="Skeleton-first: show only the type_definition IS_A skeleton"
+                title="Show only types and the IS_A links between them"
               >
                 {filterConfig.skeletonOnly ? 'Skeleton only' : 'Full graph'}
               </button>
@@ -927,6 +955,56 @@ function HCGExplorerInner({
                 >
                   Restrict
                 </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="hcg-panel">
+            <div className="hcg-panel-header">
+              <span className="hcg-panel-title">Types</span>
+              {filterConfig.selectedTypeId && (
+                <button
+                  className="hcg-btn hcg-btn--icon"
+                  onClick={handleTypeClear}
+                  title="Show all (clear type filter)"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            <div className="hcg-panel-content">
+              <input
+                type="text"
+                className="hcg-input hcg-type-search"
+                placeholder="Filter types..."
+                value={typeSearch}
+                onChange={e => setTypeSearch(e.target.value)}
+              />
+              <div className="hcg-types">
+                {visibleTypeSummaries.length === 0 ? (
+                  <div className="hcg-node-details-empty">
+                    {typeSearch.trim()
+                      ? 'No matching types'
+                      : !fullMode && loadingTypes
+                        ? 'Loading types…'
+                        : !fullMode && typeError
+                          ? 'Could not load types. Try Refresh.'
+                          : 'No types'}
+                  </div>
+                ) : (
+                  visibleTypeSummaries.map(t => (
+                    <button
+                      key={t.id}
+                      className={`hcg-type-row ${filterConfig.selectedTypeId === t.id ? 'hcg-type-row--active' : ''}`}
+                      onClick={() => handleTypeSelect(t.id)}
+                      title={t.name}
+                      aria-pressed={filterConfig.selectedTypeId === t.id}
+                    >
+                      <span className="hcg-type-name">{t.name}</span>
+                      <span className="hcg-type-count">{t.count}</span>
+                    </button>
+                  ))
+                )}
               </div>
             </div>
           </div>
@@ -1076,51 +1154,6 @@ function HCGExplorerInner({
                     <span>{type}</span>
                   </div>
                 ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Types Panel - flat, IS_A-driven emergent type filter.
-              Membership comes from IS_A edges, not node.type (post-NDT
-              node.type is only the realm), so emergent type names show here. */}
-          <div className="hcg-panel">
-            <div className="hcg-panel-header">
-              <span className="hcg-panel-title">Types</span>
-              {filterConfig.selectedTypeId && (
-                <button
-                  className="hcg-btn hcg-btn--icon"
-                  onClick={handleTypeClear}
-                  title="Show all (clear type filter)"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-            <div className="hcg-panel-content">
-              <input
-                type="text"
-                className="hcg-input hcg-type-search"
-                placeholder="Filter types..."
-                value={typeSearch}
-                onChange={e => setTypeSearch(e.target.value)}
-              />
-              <div className="hcg-types">
-                {visibleTypeSummaries.length === 0 ? (
-                  <div className="hcg-node-details-empty">No types</div>
-                ) : (
-                  visibleTypeSummaries.map(t => (
-                    <button
-                      key={t.id}
-                      className={`hcg-type-row ${filterConfig.selectedTypeId === t.id ? 'hcg-type-row--active' : ''}`}
-                      onClick={() => handleTypeSelect(t.id)}
-                      title={t.name}
-                      aria-pressed={filterConfig.selectedTypeId === t.id}
-                    >
-                      <span className="hcg-type-name">{t.name}</span>
-                      <span className="hcg-type-count">{t.count}</span>
-                    </button>
-                  ))
-                )}
               </div>
             </div>
           </div>

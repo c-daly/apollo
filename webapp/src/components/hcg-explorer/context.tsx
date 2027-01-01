@@ -42,7 +42,8 @@ const initialState: HCGExplorerState = {
   currentSnapshot: null,
   snapshotHistory: [],
   timelineIndex: -1,
-  filterConfig: DEFAULT_FILTER_CONFIG,
+  // Small neighborhoods should show individual members on first load.
+  filterConfig: { ...DEFAULT_FILTER_CONFIG, skeletonOnly: false },
   embeddingConfig: DEFAULT_EMBEDDING_CONFIG,
   selectedNodeId: null,
   hoveredNodeId: null,
@@ -75,7 +76,10 @@ function explorerReducer(
       }
 
     case 'RESET_FILTERS':
-      return { ...state, filterConfig: DEFAULT_FILTER_CONFIG }
+      return {
+        ...state,
+        filterConfig: { ...DEFAULT_FILTER_CONFIG, skeletonOnly: state.dataMode === 'full' },
+      }
 
     case 'SELECT_NODE':
       return { ...state, selectedNodeId: action.id }
@@ -133,7 +137,16 @@ function explorerReducer(
       return { ...state, showClusterLegend: !state.showClusterLegend }
 
     case 'SET_DATA_MODE':
-      return { ...state, dataMode: action.mode }
+      if (action.mode === state.dataMode) return state
+      return {
+        ...state,
+        dataMode: action.mode,
+        filterConfig: {
+          ...state.filterConfig,
+          skeletonOnly: action.mode === 'full',
+          selectedTypeId: null,
+        },
+      }
 
     case 'MERGE_NEIGHBORHOOD': {
       // Merge the fetched neighborhood into the accumulated working set
@@ -156,6 +169,7 @@ function explorerReducer(
         ...state,
         workingSet: EMPTY_SNAPSHOT,
         expandedNodeIds: [],
+        filterConfig: { ...state.filterConfig, selectedTypeId: null },
         selectedNodeId: null,
         hoveredNodeId: null,
       }

@@ -213,7 +213,8 @@ export function buildGraph(
   snapshot: GraphSnapshot,
   mode: GraphMode,
   filterConfig: FilterConfig,
-  expandedNodeIds?: Set<string> | null
+  expandedNodeIds?: Set<string> | null,
+  typeIds?: ReadonlySet<string>
 ): ProcessedGraph {
   const transformed =
     mode === 'reified' ? toReifiedSnapshot(snapshot) : toLogicalSnapshot(snapshot)
@@ -230,7 +231,11 @@ export function buildGraph(
   const typeMemberIds = restrict
     ? computeTypeMemberIds(snapshot, filterConfig.selectedTypeId ?? null)
     : null
-  return processGraph(transformed, filterConfig, typeMemberIds, expandedNodeIds)
+  // Resolve positional types before reification rewrites IS_A to FROM/TO.
+  const skeletonIds = filterConfig.skeletonOnly
+    ? typeIds ?? new Set(deriveTypeSummaries(snapshot).map(t => t.id))
+    : undefined
+  return processGraph(transformed, filterConfig, typeMemberIds, expandedNodeIds, skeletonIds)
 }
 
 /** A flat (non-hierarchical) summary of one emergent/ontology type. */
@@ -244,15 +249,8 @@ export interface TypeSummary {
 }
 
 /**
- * Flat list of type-definition entities with their IS_A member counts.
- *
- * Post-NDT a node "type" property holds only its realm (entity, concept,
- * process) plus the literal "type_definition", so emergent type NAMES never
- * appear there. The real type of a node is its IS_A edge to a type-definition
- * node, so membership is read from IS_A edges: the count for a type T is the
- * number of edges with edge_type==="IS_A" and target_id===T.id. Source types
- * are every entity with type==="type_definition" (this intentionally includes
- * realm roots and reserved nodes). Sorted by count descending, then name.
+ * Every IS_A target is a type, including learned nodes whose type field
+ * still names their realm. Keep explicit definitions even with no members.
  */
 export function deriveTypeSummaries(snapshot: GraphSnapshot): TypeSummary[] {
   const counts = new Map<string, number>()
@@ -262,7 +260,7 @@ export function deriveTypeSummaries(snapshot: GraphSnapshot): TypeSummary[] {
     }
   }
   return snapshot.entities
-    .filter(e => e.type === 'type_definition')
+    .filter(e => counts.has(e.id) || e.type === 'type_definition')
     .map(e => ({
       id: e.id,
       name: String(e.name || e.properties?.name || e.id),
@@ -329,7 +327,8 @@ export function processGraph(
   snapshot: GraphSnapshot,
   filterConfig: FilterConfig,
   typeMemberIds?: Set<string> | null,
-  expandedNodeIds?: Set<string> | null
+  expandedNodeIds?: Set<string> | null,
+  typeIds?: ReadonlySet<string>
 ): ProcessedGraph {
   // Convert entities to nodes, marking those the user has expanded so the
   // renderers can flag explored nodes in the lazy-load working set.
@@ -342,13 +341,12 @@ export function processGraph(
   // Convert edges
   let edges = snapshot.edges.map(edgeToGraphEdge)
 
-  // Skeleton-first (de-hairball): restrict to the type-definition skeleton.
-  // Keep only type-definition nodes; the type-to-type IS_A edges survive the
-  // edge-visibility filter below. This is the primary default for taming the
-  // ~3.8k-instance hairball down to the ~214-type IS_A skeleton.
+  // A lazy neighborhood can include a type but omit all its incoming edges.
+  // Use the catalog when available so that boundary nodes remain visible.
   const skeletonOnly = filterConfig.skeletonOnly === true
   if (skeletonOnly) {
-    nodes = nodes.filter(n => n.type === 'type_definition')
+    const ids = typeIds ?? new Set(deriveTypeSummaries(snapshot).map(t => t.id))
+    nodes = nodes.filter(n => ids.has(n.id))
   }
 
   // Apply filters

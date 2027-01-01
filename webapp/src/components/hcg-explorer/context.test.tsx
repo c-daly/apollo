@@ -118,6 +118,23 @@ describe('HCGExplorer context — lazy-load reducer', () => {
     expect(result.current.state.selectedNodeId).toBeNull()
   })
 
+  it('shows members in lazy neighborhoods and starts full snapshots on the skeleton', () => {
+    const { result } = renderHook(() => useHCGExplorer(), { wrapper })
+    expect(result.current.state.filterConfig.skeletonOnly).toBe(false)
+    act(() => result.current.setFilter({ selectedTypeId: 'clock' }))
+    act(() => result.current.resetWorkingSet())
+    expect(result.current.state.filterConfig.selectedTypeId).toBeNull()
+    act(() => result.current.setDataMode('full'))
+    expect(result.current.state.filterConfig.skeletonOnly).toBe(true)
+    act(() => result.current.setDataMode('lazy'))
+    expect(result.current.state.filterConfig.skeletonOnly).toBe(false)
+    act(() => result.current.setFilter({ skeletonOnly: true }))
+    act(() => result.current.setDataMode('lazy'))
+    expect(result.current.state.filterConfig.skeletonOnly).toBe(true)
+    act(() => result.current.resetFilters())
+    expect(result.current.state.filterConfig.skeletonOnly).toBe(false)
+  })
+
   it('switches data mode without touching the working set', () => {
     const { result } = renderHook(() => useHCGExplorer(), { wrapper })
 
