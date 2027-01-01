@@ -18,7 +18,8 @@ After loading, narrow the range or filter by local calendar dates, choice,
 result, estimate source and critic reply. Filtering changes the visible
 rows, accuracy and paired comparisons together. Earlier evidence still
 informs the original forecast. **Reset selection** restores the loaded
-range. Run again to request another life, wider bounds or new reviews.
+range and clears the filters, even when the entered bounds are invalid.
+Run again to request another life, wider bounds or new reviews.
 
 Accuracy uses only correct and wrong estimates. A dash means no value was
 available. The comparison table uses cases where both sides predicted

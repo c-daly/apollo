@@ -264,8 +264,8 @@ export default function Forecasts() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const report = snapshot?.report
-  const first = Number(query.first) || 1
-  const last = Number(query.last) || Infinity
+  const first = query.first === '' ? 1 : Number(query.first)
+  const last = query.last === '' ? Infinity : Number(query.last)
   const invalid =
     first > last ||
     first < 1 ||
@@ -410,23 +410,25 @@ export default function Forecasts() {
             </p>
           </section>
         )}
+        {snapshot && report && (
+          <div className="fc-heading">
+            <p role="status">
+              <b>{report.lifeId}</b> · journal through #{report.highWatermark} ·{' '}
+              {report.reviews.length} reviews loaded · {report.pendingRows}{' '}
+              pending
+            </p>
+            <button
+              onClick={() => {
+                setQuery(snapshot.query)
+                setFilter(filters)
+              }}
+            >
+              Reset selection
+            </button>
+          </div>
+        )}
         {snapshot && report && !invalid && (
           <>
-            <div className="fc-heading">
-              <p role="status">
-                <b>{report.lifeId}</b> · journal through #{report.highWatermark}{' '}
-                · {report.reviews.length} reviews loaded · {report.pendingRows}{' '}
-                pending
-              </p>
-              <button
-                onClick={() => {
-                  setQuery(snapshot.query)
-                  setFilter(filters)
-                }}
-              >
-                Reset selection
-              </button>
-            </div>
             {!inside ? (
               <p role="status">
                 Run the report for this new life or wider range.

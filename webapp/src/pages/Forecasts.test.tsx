@@ -94,6 +94,32 @@ describe('Manual forecasting', () => {
     expect(decisions().getAllByRole('row')).toHaveLength(4)
     expect(fetch).toHaveBeenCalledTimes(1)
   })
+  it.each([
+    ['First sequence', '10'],
+    ['Last sequence', '0'],
+  ])(
+    'resets an invalid %s to the loaded selection without rerunning',
+    async (field, value) => {
+      mockFetchSuccess(result)
+      render(<Forecasts />)
+      change('First sequence', '4')
+      change('Last sequence', '9')
+      run()
+      await screen.findByText('#4')
+      change('Result', 'correct')
+      change(field, value)
+      expect(screen.getByRole('alert')).toHaveTextContent('ascending order')
+      expect(screen.getByRole('button', { name: 'Run report' })).toBeDisabled()
+      expect(screen.queryByRole('table')).toBeNull()
+      reset()
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.getByLabelText('First sequence')).toHaveValue(4)
+      expect(screen.getByLabelText('Last sequence')).toHaveValue(9)
+      expect(screen.getByLabelText('Result')).toHaveValue('')
+      expect(decisions().getAllByRole('row')).toHaveLength(4)
+      expect(fetch).toHaveBeenCalledTimes(1)
+    }
+  )
   it('intersects filters, handles local dates and separates abstentions from errors', async () => {
     mockFetchSuccess(result)
     render(<Forecasts />)
