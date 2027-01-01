@@ -232,9 +232,15 @@ For an isolated run with dependencies already installed, use
 `./scripts/run_apollo.sh --preinstalled --skip-infra` from a dedicated checkout.
 Provide a dedicated `APOLLO_RUNTIME_DIR` for PID files and logs, `NEO4J_URI`,
 `REDIS_HOST` and `REDIS_PORT`, and `MILVUS_HOST` and `MILVUS_PORT` for the running
-test stores. Supply any required store credentials and use free service ports
-when running alongside another stack. This mode saves the browser's service
-settings in the Vite process environment and disables demo seeding.
+test stores. Supply `NEO4J_PASSWORD` and, if different from `neo4j`, `NEO4J_USER`.
+Use free service ports when running alongside another stack. This mode saves
+the browser's service settings in the Vite process environment and disables
+demo seeding.
+
+Before Sophia starts, the launcher checks the dedicated graph and initializes
+any missing Foundry ontology structure using Sophia's installed dependencies.
+Startup stops if that hierarchy cannot be verified. Existing content stays in
+place. Items ingested without a parent need separate membership repair.
 
 ### Shared SDK Clients
 
