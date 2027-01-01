@@ -15,6 +15,7 @@
 
 import * as runtime from '../runtime';
 import type {
+  ForecastReport,
   InspectionBrowsePage,
   InspectionPage,
   InspectionReadback,
@@ -23,6 +24,8 @@ import type {
   InspectionVectorReadback,
 } from '../models/index';
 import {
+    ForecastReportFromJSON,
+    ForecastReportToJSON,
     InspectionBrowsePageFromJSON,
     InspectionBrowsePageToJSON,
     InspectionPageFromJSON,
@@ -49,6 +52,12 @@ export interface BrowseCognitiveScopesRequest {
 export interface GetCognitiveEventRequest {
     recordId: string;
     lifeId?: string;
+}
+
+export interface GetCognitiveForecastsRequest {
+    lifeId?: string;
+    startSequence?: number;
+    endSequence?: number;
 }
 
 export interface ListCognitiveInteractionsRequest {
@@ -204,6 +213,57 @@ export class CognitiveInspectionApi extends runtime.BaseAPI {
      */
     async getCognitiveEvent(requestParameters: GetCognitiveEventRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<InspectionRecord> {
         const response = await this.getCognitiveEventRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+
+    /**
+     * Return at most 5000 reviewed choices, ordered by journal sequence. The inclusive interval selects reviews to display. Earlier observations still inform each estimate through the original judgment cutoff. No raw facts, execution identifiers or journal payloads are returned. 
+     * Run a read-only forecast report for one Sophia memory life
+     */
+    async getCognitiveForecastsRaw(requestParameters: GetCognitiveForecastsRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<ForecastReport>> {
+        const queryParameters: any = {};
+
+        if (requestParameters['lifeId'] != null) {
+            queryParameters['life_id'] = requestParameters['lifeId'];
+        }
+
+        if (requestParameters['startSequence'] != null) {
+            queryParameters['start_sequence'] = requestParameters['startSequence'];
+        }
+
+        if (requestParameters['endSequence'] != null) {
+            queryParameters['end_sequence'] = requestParameters['endSequence'];
+        }
+
+        const headerParameters: runtime.HTTPHeaders = {};
+
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+
+        let urlPath = `/diagnostics/cognition/forecasts`;
+
+        const response = await this.request({
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        }, initOverrides);
+
+        return new runtime.JSONApiResponse(response, (jsonValue) => ForecastReportFromJSON(jsonValue));
+    }
+
+    /**
+     * Return at most 5000 reviewed choices, ordered by journal sequence. The inclusive interval selects reviews to display. Earlier observations still inform each estimate through the original judgment cutoff. No raw facts, execution identifiers or journal payloads are returned. 
+     * Run a read-only forecast report for one Sophia memory life
+     */
+    async getCognitiveForecasts(requestParameters: GetCognitiveForecastsRequest = {}, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<ForecastReport> {
+        const response = await this.getCognitiveForecastsRaw(requestParameters, initOverrides);
         return await response.value();
     }
 

@@ -6,6 +6,7 @@ All URIs are relative to *http://localhost:8000*
 |------------- | ------------- | -------------|
 | [**browseCognitiveScopes**](CognitiveInspectionApi.md#browsecognitivescopes) | **GET** /diagnostics/cognition/browse | Browse retained lives, conversations and requests |
 | [**getCognitiveEvent**](CognitiveInspectionApi.md#getcognitiveevent) | **GET** /diagnostics/cognition/events/{record_id} | Read an observed cognitive stage |
+| [**getCognitiveForecasts**](CognitiveInspectionApi.md#getcognitiveforecasts) | **GET** /diagnostics/cognition/forecasts | Run a read-only forecast report for one Sophia memory life |
 | [**listCognitiveInteractions**](CognitiveInspectionApi.md#listcognitiveinteractions) | **GET** /diagnostics/cognition/interactions | Browse recorded HCG and associative interactions |
 | [**listCognitiveScopes**](CognitiveInspectionApi.md#listcognitivescopes) | **GET** /diagnostics/cognition/scopes | List observed inspection scopes |
 | [**listCognitiveTimeline**](CognitiveInspectionApi.md#listcognitivetimeline) | **GET** /diagnostics/cognition/timeline | Read the cognitive investigation timeline |
@@ -179,6 +180,88 @@ example().catch(console.error);
 | **404** | Record not found in the selected scope |  -  |
 | **422** | Invalid record identity or scope |  -  |
 | **503** | Inspection state or record validation unavailable |  -  |
+
+[[Back to top]](#) [[Back to API list]](../README.md#api-endpoints) [[Back to Model list]](../README.md#models) [[Back to README]](../README.md)
+
+
+## getCognitiveForecasts
+
+> ForecastReport getCognitiveForecasts(lifeId, startSequence, endSequence)
+
+Run a read-only forecast report for one Sophia memory life
+
+Return at most 5000 reviewed choices, ordered by journal sequence. The inclusive interval selects reviews to display. Earlier observations still inform each estimate through the original judgment cutoff. No raw facts, execution identifiers or journal payloads are returned. 
+
+### Example
+
+```ts
+import {
+  Configuration,
+  CognitiveInspectionApi,
+} from '@logos/sophia-sdk';
+import type { GetCognitiveForecastsRequest } from '@logos/sophia-sdk';
+
+async function example() {
+  console.log("🚀 Testing @logos/sophia-sdk SDK...");
+  const config = new Configuration({ 
+    // Configure HTTP bearer authorization: bearerAuth
+    accessToken: "YOUR BEARER TOKEN",
+  });
+  const api = new CognitiveInspectionApi(config);
+
+  const body = {
+    // string | Defaults to Sophia\'s configured life. (optional)
+    lifeId: lifeId_example,
+    // number (optional)
+    startSequence: 56,
+    // number | Defaults to the fixed journal high watermark. (optional)
+    endSequence: 56,
+  } satisfies GetCognitiveForecastsRequest;
+
+  try {
+    const data = await api.getCognitiveForecasts(body);
+    console.log(data);
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+// Run the test
+example().catch(console.error);
+```
+
+### Parameters
+
+
+| Name | Type | Description  | Notes |
+|------------- | ------------- | ------------- | -------------|
+| **lifeId** | `string` | Defaults to Sophia\&#39;s configured life. | [Optional] [Defaults to `undefined`] |
+| **startSequence** | `number` |  | [Optional] [Defaults to `1`] |
+| **endSequence** | `number` | Defaults to the fixed journal high watermark. | [Optional] [Defaults to `undefined`] |
+
+### Return type
+
+[**ForecastReport**](ForecastReport.md)
+
+### Authorization
+
+[bearerAuth](../README.md#bearerAuth)
+
+### HTTP request headers
+
+- **Content-Type**: Not defined
+- **Accept**: `application/json`
+
+
+### HTTP response details
+| Status code | Description | Response headers |
+|-------------|-------------|------------------|
+| **200** | Decision-time estimates and comparison directions for reviewed choices. |  -  |
+| **401** | Unauthorized |  -  |
+| **403** | Invalid authentication token |  -  |
+| **404** | Unknown memory life |  -  |
+| **422** | Invalid bounds or more than 5000 matching reviews |  -  |
+| **503** | Inspection state unavailable |  -  |
 
 [[Back to top]](#) [[Back to API list]](../README.md#api-endpoints) [[Back to Model list]](../README.md#models) [[Back to README]](../README.md)
 
